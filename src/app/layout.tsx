@@ -1,16 +1,23 @@
 import type { Metadata, Viewport } from 'next'
+import { Inter } from 'next/font/google'
 import { Analytics } from '@vercel/analytics/next'
 import './globals.css'
 
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['400', '700', '800'],
+  variable: '--font-inter',
+  display: 'swap',
+})
+
 export const metadata: Metadata = {
   title: 'AutoSync • Share the auto. Split the fare.',
-  description: 'Smart campus ride-sharing for college students. Coordinate shared autos and cabs from transit hubs with zero fees and direct UPI splits.',
+  description: 'Smart campus ride-sharing for RVITM students. Coordinate shared autos and cabs from transit hubs with zero fees and direct UPI splits.',
 }
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#0f1115',
 }
 
 export default function RootLayout({
@@ -19,14 +26,8 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className={inter.variable}>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
-          rel="stylesheet"
-        />
         <link
           rel="stylesheet"
           href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -34,8 +35,8 @@ export default function RootLayout({
           crossOrigin=""
         />
       </head>
-      <body className="bg-[#0f1115] text-[#f1f3f7] antialiased selection:bg-[#10b981] selection:text-[#0f1115] min-h-screen flex flex-col font-sans">
-        <main className="w-full min-h-screen flex flex-col bg-[#0f1115]">
+      <body className={`${inter.className} bg-page text-ink antialiased selection:bg-accent selection:text-accent-contrast min-h-screen flex flex-col font-sans`}>
+        <main className="w-full min-h-screen flex flex-col bg-page">
           {children}
         </main>
         <Analytics />

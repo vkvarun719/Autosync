@@ -52,9 +52,8 @@ function LoginForm() {
   const [loading, setLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
-  const [timerSeconds, setTimerSeconds] = useState(600) // 10 minutes
+  const [timerSeconds, setTimerSeconds] = useState(600)
 
-  // Countdown timer for OTP expiry
   useEffect(() => {
     let interval: NodeJS.Timeout
     if (step === 'OTP' && timerSeconds > 0) {
@@ -71,7 +70,7 @@ function LoginForm() {
     return `${mins}:${s < 10 ? '0' : ''}${s}`
   }
 
-  // Client validation for RVITM college domain or registered Gmail
+  // Client validation preserved identically
   const validateEmail = (val: string): boolean => {
     const clean = val.trim().toLowerCase()
     return (
@@ -83,7 +82,6 @@ function LoginForm() {
     )
   }
 
-  // Handle Send OTP
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
     setErrorMessage('')
@@ -92,12 +90,12 @@ function LoginForm() {
     const cleanEmail = email.trim().toLowerCase()
 
     if (!cleanEmail) {
-      setErrorMessage('Please enter your RVITM email or Gmail ID.')
+      setErrorMessage('Please enter your RVITM college email ID.')
       return
     }
 
     if (!validateEmail(cleanEmail)) {
-      setErrorMessage('Please use your official RVITM student email (e.g. rvit25bai050.rvitm@rvei.edu.in) or registered Gmail.')
+      setErrorMessage('Only official RVITM student emails (e.g. rvit25bai050.rvitm@rvei.edu.in) are accepted.')
       return
     }
 
@@ -127,7 +125,6 @@ function LoginForm() {
     }
   }
 
-  // Handle Verify OTP
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrorMessage('')
@@ -169,7 +166,6 @@ function LoginForm() {
     }
   }
 
-  // Handle Demo Persona Login
   const handleDemoLogin = async (personaIndex: number) => {
     setLoading(true)
     setErrorMessage('')
@@ -204,70 +200,88 @@ function LoginForm() {
   }
 
   return (
-    <div className="w-full max-w-md bg-[#171a21] border border-[#262b36] rounded-2xl p-6 sm:p-8 shadow-2xl relative">
-      {/* College badge */}
-      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 text-emerald-400 text-xs font-semibold mb-4">
-        <ShieldCheck size={14} />
-        <span>RVITM Students Only</span>
+    <div className="w-full max-w-md bg-surface border border-line rounded-card p-6 sm:p-8 shadow-card">
+      {/* Header Badge & Logo */}
+      <div className="flex items-center justify-between gap-3 mb-5">
+        <AutoSyncLogo size={32} />
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-btn bg-nav-active-bg text-nav-active-text text-xs font-bold">
+          <ShieldCheck size={14} />
+          <span>RVITM Only</span>
+        </div>
       </div>
 
-      <h1 className="text-2xl font-bold text-white tracking-tight">Student Login</h1>
-      <p className="text-xs text-[#9aa1b2] mt-1 leading-relaxed">
-        Enter your official RVITM college email ID to receive a secure 6-digit access code.
+      <h1 className="text-2xl font-extrabold text-ink tracking-tight">Student sign in</h1>
+      <p className="text-sm text-muted mt-1 leading-relaxed">
+        Share the auto. Split the fare. Zero fees.
       </p>
 
-      {/* Error Message */}
+      {/* Clear institutional college-email-only notice */}
+      <div className="mt-4 p-3 rounded-card bg-nav-active-bg border border-line text-nav-active-text text-xs font-medium flex items-start gap-2">
+        <ShieldCheck size={15} className="mt-0.5 shrink-0" />
+        <span>
+          Only official RVITM college email addresses (<strong className="font-bold">usn.rvitm@rvei.edu.in</strong>) are accepted for verified campus pooling.
+        </span>
+      </div>
+
+      {/* Error State */}
       {errorMessage && (
-        <div className="mt-4 p-3.5 bg-red-950/60 border border-red-500/50 text-red-200 rounded-xl text-xs flex items-start gap-2.5 animate-in fade-in">
-          <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-400" />
+        <div
+          role="alert"
+          className="mt-4 p-3.5 bg-danger-bg border border-danger-border text-danger-text rounded-card text-xs font-medium flex items-start gap-2.5"
+        >
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
           <span className="leading-snug">{errorMessage}</span>
         </div>
       )}
 
-      {/* Success Message */}
+      {/* Success State */}
       {successMessage && (
-        <div className="mt-4 p-3.5 bg-emerald-950/60 border border-emerald-500/50 text-emerald-200 rounded-xl text-xs flex items-start gap-2.5 animate-in fade-in">
-          <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-emerald-400" />
-          <span className="font-medium leading-snug">{successMessage}</span>
+        <div
+          role="status"
+          className="mt-4 p-3.5 bg-success-bg border border-success-border text-success-text rounded-card text-xs font-medium flex items-start gap-2.5"
+        >
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+          <span className="leading-snug">{successMessage}</span>
         </div>
       )}
 
-      {/* STEP 1: Enter RVITM College Email */}
+      {/* STEP 1: College Email */}
       {step === 'EMAIL' && (
-        <form onSubmit={handleSendOtp} className="mt-6 space-y-4">
+        <form onSubmit={handleSendOtp} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-[#9aa1b2] mb-1.5">
-              RVITM College Email ID
+            <label htmlFor="college-email" className="block text-xs font-bold text-ink mb-1.5">
+              College email ID
             </label>
             <div className="relative">
               <input
+                id="college-email"
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="rvit25bai050.rvitm@rvei.edu.in"
-                className="w-full text-sm font-medium px-4 py-3 rounded-xl border border-[#262b36] bg-[#0f1115] text-white placeholder-[#555d6e] focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition font-mono text-xs sm:text-sm"
+                className="w-full min-h-[44px] pl-3.5 pr-10 py-2.5 rounded-btn border border-line bg-surface text-ink placeholder:text-muted text-sm transition-all duration-150"
               />
-              <Mail size={16} className="absolute right-3.5 top-3.5 text-[#555d6e]" />
+              <Mail size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
             </div>
-            <p className="text-[11px] text-[#717887] mt-1.5">
-              Format: <code className="text-emerald-400 font-mono">usn.rvitm@rvei.edu.in</code> or <code className="text-emerald-400 font-mono">name@gmail.com</code>
+            <p className="text-xs text-muted mt-1.5">
+              We&apos;ll email a 6-digit one-time verification code to confirm your student ID.
             </p>
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0f1115] font-bold text-sm flex items-center justify-center gap-2 transition duration-150 shadow-sm disabled:opacity-50 cursor-pointer"
+            className="w-full min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] shadow-card disabled:opacity-50 cursor-pointer"
           >
             {loading ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                <span>Sending Code...</span>
+                <span>Sending code...</span>
               </>
             ) : (
               <>
-                <span>Send 6-Digit Code</span>
+                <span>Sign in with college email</span>
                 <ArrowRight size={16} />
               </>
             )}
@@ -275,39 +289,41 @@ function LoginForm() {
         </form>
       )}
 
-      {/* STEP 2: Enter 6-Digit OTP */}
+      {/* STEP 2: 6-Digit OTP Verification */}
       {step === 'OTP' && (
-        <form onSubmit={handleVerifyOtp} className="mt-6 space-y-4">
+        <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-[#9aa1b2]">
-                6-Digit Verification Code
+              <label htmlFor="otp-code" className="text-xs font-bold text-ink">
+                6-digit verification code
               </label>
-              <span className="text-[11px] font-mono text-emerald-400">
+              <span className="text-xs font-bold text-nav-active-text tabular-nums">
                 Expires in {formatTimer(timerSeconds)}
               </span>
             </div>
             <div className="relative">
               <input
+                id="otp-code"
                 type="text"
+                inputMode="numeric"
                 required
                 maxLength={6}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                placeholder="• • • • • •"
-                className="w-full text-center tracking-widest text-lg font-bold py-3 px-4 rounded-xl border border-[#262b36] bg-[#0f1115] text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition font-mono"
+                placeholder="000000"
+                className="w-full min-h-[48px] text-center tracking-widest text-lg font-extrabold py-2.5 px-4 rounded-btn border border-line bg-surface text-ink placeholder:text-muted transition-all duration-150"
               />
-              <KeyRound size={16} className="absolute right-3.5 top-3.5 text-[#555d6e]" />
+              <KeyRound size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
             </div>
-            <p className="text-[11px] text-[#717887] mt-1.5 text-center">
-              Didn&apos;t see it? Please check your <span className="text-[#a1a8b8]">Spam / Junk</span> or <span className="text-[#a1a8b8]">Updates</span> folder.
+            <p className="text-xs text-muted mt-1.5 text-center">
+              Didn&apos;t receive it? Check your Spam or Updates folder.
             </p>
           </div>
 
           <button
             type="submit"
             disabled={loading || otp.length !== 6}
-            className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0f1115] font-bold text-sm flex items-center justify-center gap-2 transition duration-150 shadow-sm disabled:opacity-50 cursor-pointer"
+            className="w-full min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] shadow-card disabled:opacity-50 cursor-pointer"
           >
             {loading ? (
               <>
@@ -316,13 +332,13 @@ function LoginForm() {
               </>
             ) : (
               <>
-                <span>Verify & Enter</span>
+                <span>Verify &amp; sign in</span>
                 <ArrowRight size={16} />
               </>
             )}
           </button>
 
-          <div className="flex items-center justify-between pt-1 text-xs">
+          <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"
               onClick={() => {
@@ -330,31 +346,31 @@ function LoginForm() {
                 setOtp('')
                 setErrorMessage('')
               }}
-              className="text-[#9aa1b2] hover:text-white transition"
+              className="min-h-[44px] px-3 rounded-btn text-xs font-bold text-muted hover:text-ink hover:bg-subtle transition-all duration-150 cursor-pointer"
             >
-              Change Email
+              Change email
             </button>
             <button
               type="button"
               disabled={loading}
               onClick={() => handleSendOtp()}
-              className="text-emerald-400 hover:underline flex items-center gap-1 font-medium"
+              className="min-h-[44px] px-3 rounded-btn text-xs font-bold text-nav-active-text hover:bg-nav-active-bg flex items-center gap-1.5 transition-all duration-150 cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw size={12} />
-              <span>Resend Code</span>
+              <RefreshCw size={13} />
+              <span>Resend code</span>
             </button>
           </div>
         </form>
       )}
 
-      {/* Demo Section */}
-      <div className="mt-8 pt-6 border-t border-[#262b36]">
+      {/* Demo Personas */}
+      <div className="mt-7 pt-5 border-t border-line">
         <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-semibold text-[#9aa1b2] flex items-center gap-1.5">
-            <Sparkles size={13} className="text-emerald-400" />
-            <span>Instant Demo Access (RVITM)</span>
+          <span className="text-xs font-bold text-muted flex items-center gap-1.5">
+            <Sparkles size={14} className="text-accent" />
+            <span>Instant demo access</span>
           </span>
-          <span className="text-[11px] text-[#6b7280]">1-Click</span>
+          <span className="text-xs text-muted">1-click</span>
         </div>
 
         <div className="space-y-2">
@@ -364,29 +380,32 @@ function LoginForm() {
               type="button"
               disabled={loading}
               onClick={() => handleDemoLogin(p.index)}
-              className="w-full text-left p-3 rounded-xl border border-[#262b36] hover:border-emerald-500/50 bg-[#12141a] hover:bg-[#1a1f29] transition duration-150 flex items-center justify-between group disabled:opacity-50 cursor-pointer"
+              className="w-full min-h-[44px] text-left p-3 rounded-card border border-line bg-page hover:bg-nav-active-bg hover:border-line-strong transition-all duration-150 flex items-center justify-between group disabled:opacity-50 cursor-pointer"
             >
-              <div className="flex items-center gap-3">
-                <span className="text-xl">{p.avatar}</span>
-                <div>
-                  <div className="text-xs font-bold text-white group-hover:text-emerald-400 transition-colors">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="text-lg shrink-0">{p.avatar}</span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-ink group-hover:text-nav-active-text transition-colors duration-150 truncate">
                     {p.name}
                   </div>
-                  <div className="text-[11px] text-[#848b9c]">
+                  <div className="text-xs text-muted truncate">
                     {p.role} • {p.email}
                   </div>
                 </div>
               </div>
-              <ChevronRight size={15} className="text-[#555d6e] group-hover:text-emerald-400 transition" />
+              <ChevronRight size={16} className="text-muted group-hover:text-nav-active-text shrink-0 transition-colors duration-150" />
             </button>
           ))}
         </div>
       </div>
 
-      {/* Back to Home */}
-      <div className="mt-6 text-center">
-        <Link href="/" className="text-xs text-[#848b9c] hover:text-white transition">
-          ← Back to AutoSync Homepage
+      {/* Back Link */}
+      <div className="mt-5 text-center">
+        <Link
+          href="/"
+          className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-btn text-xs font-bold text-muted hover:text-ink hover:bg-subtle transition-all duration-150"
+        >
+          ← Back to AutoSync home
         </Link>
       </div>
     </div>
@@ -395,19 +414,22 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="min-h-screen bg-[#0f1115] text-[#f1f3f7] flex flex-col items-center justify-center p-4 selection:bg-emerald-500 selection:text-[#0f1115]">
-      <header className="mb-8">
-        <Link href="/">
-          <AutoSyncLogo size={36} />
-        </Link>
-      </header>
-
-      <Suspense fallback={<div className="text-xs text-[#9aa1b2]">Loading login portal...</div>}>
+    <div className="min-h-screen bg-page text-ink flex flex-col items-center justify-center p-4 sm:p-6">
+      <Suspense
+        fallback={
+          <div className="w-full max-w-md bg-surface border border-line rounded-card p-8 shadow-card space-y-4 animate-pulse">
+            <div className="h-8 w-36 bg-subtle rounded-btn" />
+            <div className="h-6 w-48 bg-subtle rounded-btn" />
+            <div className="h-12 w-full bg-subtle rounded-btn" />
+            <div className="h-11 w-full bg-subtle rounded-btn" />
+          </div>
+        }
+      >
         <LoginForm />
       </Suspense>
 
-      <footer className="mt-8 text-center text-xs text-[#555d6e]">
-        RVITM Campus Commute Utility • Strict College Email Authentication
+      <footer className="mt-6 text-center text-xs text-muted">
+        RVITM Campus Commute • Zero platform fees
       </footer>
     </div>
   )

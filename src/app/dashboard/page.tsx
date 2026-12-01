@@ -1,38 +1,107 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
-import { useRouter } from 'next/navigation'
+import React, { useState, useEffect, useCallback, Suspense } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import {
   MapPin,
   Users,
   Shield,
   ArrowRight,
-  LogOut,
   RefreshCw,
-  Clock,
   AlertCircle,
   Loader2,
-  Sparkles,
-  ShieldCheck,
   Check,
   Navigation,
-  IndianRupee,
-  Share2,
-  Car,
   ChevronRight,
-  School
+  School,
+  Plus,
+  QrCode,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
 } from 'lucide-react'
-import AutoSyncLogo from '@/components/Logo'
+import AppShell, { type NavTab } from '@/components/AppShell'
 import { PICKUP_LOCATIONS, DESTINATION_RVITM, LocationPoint } from '@/lib/locations'
+import { haversineDistance } from '@/lib/haversine'
 import GoogleRouteMap from '@/components/GoogleRouteMap'
 import type { User, Pool } from '@/types'
 
-export default function RVITMDashboard() {
+const UpiQrCode = dynamic(() => import('@/components/UpiQrCode'), {
+  ssr: false,
+})
+
+function formatDepartureTime(expiresAtIso: string): string {
+  try {
+    return new Date(expiresAtIso).toLocaleTimeString('en-IN', {
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+  } catch {
+    return '--:--'
+  }
+}
+
+function getMinutesUntil(expiresAtIso: string): number {
+  const diffMs = new Date(expiresAtIso).getTime() - Date.now()
+  return Math.max(1, Math.ceil(diffMs / 60000))
+}
+
+function estimatePerPersonFare(pool: Pool): number {
+  if (pool.totalFare && pool.members.length > 0) {
+    return Math.round(pool.totalFare / pool.members.length)
+  }
+  const straightKm = haversineDistance(
+    pool.hub.lat,
+    pool.hub.lng,
+    pool.destination.lat,
+    pool.destination.lng
+  ) / 1000
+  const roadKm = Math.max(1.0, straightKm * 1.35)
+  const autoTotal = Math.max(30, Math.round(30 + Math.max(0, roadKm - 2) * 15))
+  const totalEstimated = pool.vehicleType === 'CAB' ? Math.round(autoTotal * 1.3) : autoTotal
+  return Math.ceil(totalEstimated / Math.max(1, pool.maxSeats))
+}
+
+function RideCardSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4 animate-pulse"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="h-3.5 w-36 bg-subtle rounded-btn" />
+        <div className="h-5 w-14 bg-subtle rounded-btn" />
+      </div>
+      <div className="space-y-1.5">
+        <div className="h-8 w-28 bg-subtle rounded-btn" />
+        <div className="h-3 w-24 bg-subtle rounded-btn" />
+      </div>
+      <div className="space-y-2 pt-1">
+        <div className="h-4 w-32 bg-subtle rounded-btn" />
+        <div className="h-2 w-full bg-subtle rounded-full" />
+        <div className="h-4 w-40 bg-subtle rounded-btn" />
+      </div>
+      <div className="h-11 w-full bg-subtle rounded-btn" />
+    </div>
+  )
+}
+
+function DashboardContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
+
+  const initialTabParam = searchParams.get('tab') as NavTab | null
+  const validTabs: NavTab[] = ['find', 'post', 'my-rides', 'payments']
+  const [activeTab, setActiveTab] = useState<NavTab>(
+    initialTabParam && validTabs.includes(initialTabParam) ? initialTabParam : 'find'
+  )
+
   const [currentUser, setCurrentUser] = useState<User | null>(null)
   const [selectedLocation, setSelectedLocation] = useState<LocationPoint>(PICKUP_LOCATIONS[0])
-  
+  const [hubFilter, setHubFilter] = useState<string>('ALL')
+
   // Distance API states
   const [distanceLoading, setDistanceLoading] = useState(false)
   const [distanceError, setDistanceError] = useState<string | null>(null)
@@ -45,15 +114,25 @@ export default function RVITMDashboard() {
     cached?: boolean
   } | null>(null)
 
-  // Ride sharing states
+  // Pools & UI states
   const [activePools, setActivePools] = useState<Pool[]>([])
+  const [poolsLoading, setPoolsLoading] = useState(true)
+  const [poolsError, setPoolsError] = useState<string | null>(null)
+  const [joiningPoolId, setJoiningPoolId] = useState<string | null>(null)
   const [vehicleType, setVehicleType] = useState<'AUTO' | 'CAB'>('AUTO')
   const [womenOnly, setWomenOnly] = useState(false)
   const [matchingLoading, setMatchingLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [alertMsg, setAlertMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null)
 
-  // Check auth session
+  useEffect(() => {
+    const tabParam = searchParams.get('tab') as NavTab | null
+    if (tabParam && validTabs.includes(tabParam)) {
+      setActiveTab(tabParam)
+    }
+  }, [searchParams])
+
+  // Check auth session identically
   useEffect(() => {
     const userStr = localStorage.getItem('autosync_user')
     if (!userStr) {
@@ -70,7 +149,7 @@ export default function RVITMDashboard() {
     }
   }, [router])
 
-  // Fetch Distance Matrix to RVITM
+  // Fetch Distance Matrix to RVITM identically
   const fetchDistance = useCallback(async (location: LocationPoint) => {
     setDistanceLoading(true)
     setDistanceError(null)
@@ -99,23 +178,27 @@ export default function RVITMDashboard() {
     }
   }, [])
 
-  // Initial distance fetch on mount for default selected location
   useEffect(() => {
     fetchDistance(selectedLocation)
   }, [fetchDistance, selectedLocation])
 
-  // Fetch active rides for the selected location
+  // Fetch active rides identically
   const fetchPools = useCallback(async () => {
     try {
+      setPoolsError(null)
       const res = await fetch('/api/pools')
       const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not load active rides')
+      }
       if (data.pools) {
-        // Filter pools relevant to RVITM commute
         setActivePools(data.pools)
       }
-    } catch (err) {
+    } catch (err: unknown) {
       console.error('Failed to fetch pools:', err)
+      setPoolsError(err instanceof Error ? err.message : 'Failed to load rides')
     } finally {
+      setPoolsLoading(false)
       setRefreshing(false)
     }
   }, [])
@@ -144,19 +227,20 @@ export default function RVITMDashboard() {
     router.push('/login')
   }
 
-  // Handle Find or Start Ride
   const handleMatchRide = async () => {
     if (!currentUser) return
     setMatchingLoading(true)
     setAlertMsg(null)
 
     try {
-      // Find hub ID in database matching the selected pickup location
       const hubsRes = await fetch('/api/hubs')
       const hubsData = await hubsRes.json()
-      const matchingHub = hubsData.hubs?.find(
-        (h: any) => h.id === selectedLocation.id || h.name.toLowerCase().includes(selectedLocation.name.toLowerCase().slice(0, 5))
-      ) || hubsData.hubs?.[0]
+      const matchingHub =
+        hubsData.hubs?.find(
+          (h: any) =>
+            h.id === selectedLocation.id ||
+            h.name.toLowerCase().includes(selectedLocation.name.toLowerCase().slice(0, 5))
+        ) || hubsData.hubs?.[0]
 
       const dest = hubsData.destinations?.[0]
 
@@ -192,517 +276,1000 @@ export default function RVITMDashboard() {
     }
   }
 
-  // Calculate student fare estimate based on distance (Bangalore Auto: base ₹30 for first 2 km, ₹15/km after)
+  const handleJoinPool = async (pool: Pool) => {
+    if (!currentUser) return
+    const isMyPool = pool.members.some((m) => m.userId === currentUser.id)
+    if (isMyPool) {
+      router.push(`/pool/${pool.id}`)
+      return
+    }
+
+    setJoiningPoolId(pool.id)
+    setAlertMsg(null)
+    try {
+      const res = await fetch(`/api/pools/${pool.id}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: currentUser.id })
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        if (typeof data.error === 'string' && data.error.toLowerCase().includes('already in pool')) {
+          router.push(`/pool/${pool.id}`)
+          return
+        }
+        throw new Error(data.error || 'Could not join ride')
+      }
+      router.push(`/pool/${pool.id}`)
+    } catch (err: unknown) {
+      setAlertMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not join this ride'
+      })
+    } finally {
+      setJoiningPoolId(null)
+    }
+  }
+
+  // Distance-based fare estimates preserved identically
   const distanceKm = distanceData?.distanceKm || 5.0
   const totalAutoFare = Math.max(30, Math.round(30 + Math.max(0, distanceKm - 2) * 15))
   const splitFor3 = Math.ceil(totalAutoFare / 3)
   const splitFor2 = Math.ceil(totalAutoFare / 2)
-  const splitFor4 = Math.ceil(Math.round(totalAutoFare * 1.3) / 4) // Cab fare estimate
+  const splitFor4 = Math.ceil(Math.round(totalAutoFare * 1.3) / 4)
+
+  const filteredPools =
+    hubFilter === 'ALL'
+      ? activePools
+      : activePools.filter((p) =>
+          p.hub.name.toLowerCase().includes(hubFilter.toLowerCase()) || p.hubId === hubFilter
+        )
+
+  const myPools = activePools.filter((p) =>
+    p.members.some((m) => m.userId === currentUser?.id)
+  )
+  const myNextRide = myPools[0] || null
 
   return (
-    <div className="min-h-screen bg-[#0f1115] text-[#f1f3f7] flex flex-col selection:bg-emerald-500 selection:text-[#0f1115]">
-      {/* 1. Header Navbar */}
-      <header className="w-full border-b border-[#262b36] sticky top-0 z-40 bg-[#0f1115]/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-18 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <AutoSyncLogo size={32} />
-            <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 text-emerald-400 text-[11px] font-semibold">
-              <ShieldCheck size={12} />
-              <span>RVITM Commute</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 bg-[#171a21] border border-[#262b36] py-1.5 px-3 rounded-xl text-xs">
-              <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-400 font-bold flex items-center justify-center text-xs">
-                {currentUser?.name?.charAt(0) || 'R'}
-              </span>
-              <div className="text-left hidden sm:block">
-                <span className="font-semibold text-white block text-xs leading-none">{currentUser?.name}</span>
-                <span className="text-[10px] text-[#848b9c]">{currentUser?.email}</span>
-              </div>
-            </div>
-
-            <button
-              onClick={() => {
-                setRefreshing(true)
-                fetchPools()
-                fetchDistance(selectedLocation)
-              }}
-              title="Refresh"
-              className="w-10 h-10 rounded-xl border border-[#262b36] bg-[#171a21] hover:bg-[#1c202a] text-[#9aa1b2] hover:text-white flex items-center justify-center transition cursor-pointer"
-            >
-              <RefreshCw size={15} className={refreshing ? 'animate-spin text-emerald-400' : ''} />
-            </button>
-
-            <button
-              onClick={handleLogout}
-              title="Sign Out"
-              className="w-10 h-10 rounded-xl border border-[#262b36] bg-[#171a21] hover:bg-red-950/40 hover:border-red-500/40 text-[#9aa1b2] hover:text-red-400 flex items-center justify-center transition cursor-pointer"
-            >
-              <LogOut size={15} />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* 2. Main Commuter Content */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full flex-1 space-y-6">
-        
-        {/* Step 3: Fixed Destination Banner at the top */}
-        <div className="w-full bg-[#171a21] border border-emerald-500/30 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-              <School size={22} />
-            </div>
+    <AppShell
+      activeTab={activeTab}
+      onSelectTab={(tab) => {
+        setAlertMsg(null)
+        setActiveTab(tab)
+      }}
+      currentUser={currentUser}
+      onLogout={handleLogout}
+    >
+      {/* TAB 1: FIND A RIDE */}
+      {activeTab === 'find' && (
+        <div className="space-y-6">
+          {/* Header Row */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
-                  Fixed Destination
-                </span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span className="text-[11px] text-[#848b9c]">College Campus</span>
-              </div>
-              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight mt-0.5">
-                {DESTINATION_RVITM.name}
-              </h2>
-              <p className="text-xs text-[#9aa1b2]">
-                {DESTINATION_RVITM.area} • Coordinates: {DESTINATION_RVITM.lat.toFixed(4)}, {DESTINATION_RVITM.lng.toFixed(4)}
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+                Rides leaving soon
+              </h1>
+              <p className="text-sm text-muted mt-1">
+                Share the auto. Split the fare. Zero fees.
               </p>
             </div>
+
+            <div className="flex items-center gap-2.5 self-start sm:self-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setRefreshing(true)
+                  fetchPools()
+                }}
+                aria-label="Refresh rides"
+                title="Refresh rides"
+                className="min-w-[44px] min-h-[44px] rounded-btn border border-line bg-surface hover:bg-subtle text-muted hover:text-ink flex items-center justify-center shadow-card transition-all duration-150 cursor-pointer"
+              >
+                <RefreshCw size={16} className={refreshing ? 'animate-spin text-accent' : ''} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('post')}
+                className="min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm flex items-center gap-2 shadow-card transition-all duration-150 active:scale-[0.99] whitespace-nowrap cursor-pointer"
+              >
+                <span>+ Post a ride</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 self-stretch sm:self-center justify-end">
-            <span className="text-xs px-3 py-1.5 rounded-lg border border-[#262b36] bg-[#0f1115] text-[#9aa1b2] font-medium">
-              📍 All rides terminate at RVITM
-            </span>
-          </div>
-        </div>
-
-        {/* Step 3: 6 Fixed Pickup Locations as Large Tappable Cards (Mobile-First) */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Navigation size={16} className="text-emerald-400" />
-              <span>Select Your Pickup Point (Tap to calculate distance)</span>
-            </h3>
-            <span className="text-xs text-[#848b9c]">6 Fixed Campus Hubs</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {/* Hub Filter Strip */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setHubFilter('ALL')}
+              className={`min-h-[44px] px-3.5 rounded-btn text-xs font-bold shrink-0 border transition-all duration-150 cursor-pointer ${
+                hubFilter === 'ALL'
+                  ? 'bg-nav-active-bg border-accent text-nav-active-text'
+                  : 'bg-surface border-line text-muted hover:text-ink hover:bg-subtle'
+              }`}
+            >
+              All stops ({activePools.length})
+            </button>
             {PICKUP_LOCATIONS.map((loc) => {
-              const isSelected = selectedLocation.id === loc.id
-
+              const shortName = loc.name.split(' ')[0]
+              const isActive = hubFilter === loc.name
               return (
                 <button
                   key={loc.id}
                   type="button"
-                  onClick={() => handleSelectLocation(loc)}
-                  className={`w-full min-h-[76px] p-4 rounded-2xl border text-left transition-all duration-150 flex items-center justify-between group cursor-pointer ${
-                    isSelected
-                      ? 'border-emerald-500 bg-emerald-500/10 shadow-md ring-1 ring-emerald-500/40'
-                      : 'border-[#262b36] bg-[#171a21] hover:border-[#3a4253] hover:bg-[#1c202a]'
+                  onClick={() => setHubFilter(isActive ? 'ALL' : loc.name)}
+                  className={`min-h-[44px] px-3.5 rounded-btn text-xs font-bold shrink-0 border transition-all duration-150 cursor-pointer ${
+                    isActive
+                      ? 'bg-nav-active-bg border-accent text-nav-active-text'
+                      : 'bg-surface border-line text-muted hover:text-ink hover:bg-subtle'
                   }`}
                 >
-                  <div className="flex items-center gap-3.5">
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                        isSelected
-                          ? 'bg-emerald-500 text-[#0f1115] font-bold'
-                          : 'bg-[#0f1115] border border-[#262b36] text-emerald-400 group-hover:border-emerald-500/40'
-                      }`}
-                    >
-                      <MapPin size={18} />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-sm font-bold ${isSelected ? 'text-white' : 'text-[#f1f3f7]'}`}>
-                          {loc.name}
-                        </span>
-                        {loc.type === 'METRO' && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
-                            Metro
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-xs text-[#848b9c] block mt-0.5">
-                        {loc.area}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="pl-2">
-                    {isSelected ? (
-                      <div className="w-6 h-6 rounded-full bg-emerald-500 text-[#0f1115] flex items-center justify-center">
-                        <Check size={14} className="stroke-[3]" />
-                      </div>
-                    ) : (
-                      <ChevronRight size={16} className="text-[#555d6e] group-hover:text-white transition" />
-                    )}
-                  </div>
+                  {loc.type === 'METRO' ? `${shortName} Metro` : loc.name}
                 </button>
               )
             })}
           </div>
-        </section>
 
-        {/* Step 4: Distance & Travel Time Result Card */}
-        <section className="space-y-4">
-          {distanceLoading ? (
-            <div className="w-full bg-[#171a21] border border-[#262b36] rounded-2xl p-6 text-center space-y-2">
-              <Loader2 size={24} className="animate-spin text-emerald-400 mx-auto" />
-              <p className="text-sm font-semibold text-white">Calculating driving route to RVITM...</p>
-              <p className="text-xs text-[#848b9c]">Querying server Distance API</p>
-            </div>
-          ) : distanceError ? (
-            <div className="w-full bg-red-950/40 border border-red-500/50 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-red-200">
-              <div className="flex items-center gap-3">
-                <AlertCircle size={20} className="shrink-0 text-red-400" />
-                <div>
-                  <h4 className="text-sm font-bold text-white">Route computation error</h4>
-                  <p className="text-xs text-red-300 mt-0.5">{distanceError}</p>
-                </div>
+          {/* Error Banner */}
+          {(poolsError || alertMsg) && (
+            <div
+              role="alert"
+              className="bg-danger-bg border border-danger-border text-danger-text rounded-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-card"
+            >
+              <div className="flex items-start gap-2.5 text-sm font-medium">
+                <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                <span>{poolsError || alertMsg?.text}</span>
               </div>
               <button
                 type="button"
-                onClick={() => fetchDistance(selectedLocation)}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition cursor-pointer"
+                onClick={() => {
+                  setAlertMsg(null)
+                  fetchPools()
+                }}
+                className="min-h-[44px] px-4 rounded-btn border border-danger-border bg-surface text-danger-text text-xs font-bold hover:bg-subtle transition-all duration-150 shrink-0 cursor-pointer"
               >
                 Retry
               </button>
             </div>
-          ) : distanceData ? (
-            <div className="w-full bg-[#171a21] border border-emerald-500/40 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#262b36] pb-4">
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
-                      Distance Matrix Result
-                    </span>
-                    {distanceData.cached && (
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-[#262b36] text-[#9aa1b2]">
-                        24h Cached
-                      </span>
-                    )}
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400">
-                      {distanceData.source === 'google_distance_matrix'
-                        ? 'Google Distance Matrix'
-                        : distanceData.source === 'osrm_open_source'
-                        ? 'Open Source Routing Engine'
-                        : 'Road Network Model'}
-                    </span>
-                  </div>
+          )}
 
-                  {/* Clear Result Requirement: "Gottigere → RVITM: 6.2 km • ~18 min" */}
-                  <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-                    {distanceData.formattedResult}
-                  </h3>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="bg-[#0f1115] border border-[#262b36] rounded-xl px-4 py-2 text-center">
-                    <span className="text-[10px] text-[#848b9c] uppercase font-bold block">Distance</span>
-                    <span className="text-base font-extrabold text-emerald-400">{distanceData.distanceKm} km</span>
-                  </div>
-                  <div className="bg-[#0f1115] border border-[#262b36] rounded-xl px-4 py-2 text-center">
-                    <span className="text-[10px] text-[#848b9c] uppercase font-bold block">Est. Time</span>
-                    <span className="text-base font-extrabold text-white">~{distanceData.durationMin} min</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Step 5: Suggested Equal Fare Split based on Distance */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                <div className="bg-[#0f1115] border border-[#262b36] rounded-xl p-3 text-center">
-                  <span className="text-xs text-[#848b9c] block font-medium">3 Riders (Auto)</span>
-                  <span className="text-lg font-black text-emerald-400 mt-0.5 block">
-                    ₹{splitFor3} <span className="text-xs font-normal text-[#848b9c]">/ student</span>
-                  </span>
-                  <span className="text-[10px] text-[#6b7280]">Total auto fare: ₹{totalAutoFare}</span>
-                </div>
-
-                <div className="bg-[#0f1115] border border-[#262b36] rounded-xl p-3 text-center">
-                  <span className="text-xs text-[#848b9c] block font-medium">2 Riders (Auto)</span>
-                  <span className="text-lg font-black text-white mt-0.5 block">
-                    ₹{splitFor2} <span className="text-xs font-normal text-[#848b9c]">/ student</span>
-                  </span>
-                  <span className="text-[10px] text-[#6b7280]">Total auto fare: ₹{totalAutoFare}</span>
-                </div>
-
-                <div className="bg-[#0f1115] border border-[#262b36] rounded-xl p-3 text-center">
-                  <span className="text-xs text-[#848b9c] block font-medium">4 Riders (Cab)</span>
-                  <span className="text-lg font-black text-amber-400 mt-0.5 block">
-                    ₹{splitFor4} <span className="text-xs font-normal text-[#848b9c]">/ student</span>
-                  </span>
-                  <span className="text-[10px] text-[#6b7280]">Equal UPI split • ₹0 platform fee</span>
-                </div>
-              </div>
+          {/* 3-Column Ride Card Grid / Loading Skeletons / Empty State */}
+          {poolsLoading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <RideCardSkeleton />
+              <RideCardSkeleton />
+              <RideCardSkeleton />
             </div>
-          ) : null}
-        </section>
-
-        {/* Two-Column Grid: Left = Ride Matching & Open Pools | Right = Google Route Map */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start pt-2">
-          
-          {/* Left Column (5 cols): Ride Actions */}
-          <div className="lg:col-span-5 space-y-6">
-            
-            {/* Start / Join Ride Card */}
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-6 shadow-sm space-y-5">
-              <div>
-                <h3 className="text-base font-bold text-white tracking-tight">
-                  Start or Join Ride to RVITM
-                </h3>
-                <p className="text-xs text-[#848b9c] mt-0.5">
-                  Ride starts from <strong className="text-white">{selectedLocation.name}</strong> to RVITM campus.
+          ) : filteredPools.length === 0 ? (
+            <div className="bg-surface border border-line rounded-card p-8 sm:p-10 text-center shadow-card space-y-4">
+              <div className="w-12 h-12 rounded-card bg-nav-active-bg text-accent mx-auto flex items-center justify-center">
+                <Users size={22} />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-ink">
+                  No rides yet, post the first one
+                </h2>
+                <p className="text-sm text-muted max-w-md mx-auto">
+                  Start a shared auto or cab from any of the 6 RVITM pickup hubs and split the fare cleanly via UPI.
                 </p>
               </div>
-
-              {/* Ride Type Selector */}
-              <div>
-                <label className="block text-xs font-semibold text-[#9aa1b2] mb-2">
-                  Select Ride Mode
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setVehicleType('AUTO')}
-                    className={`p-3.5 rounded-xl border text-left transition duration-150 cursor-pointer ${
-                      vehicleType === 'AUTO'
-                        ? 'border-emerald-500 bg-emerald-500/10 text-white shadow-xs'
-                        : 'border-[#262b36] bg-[#0f1115] text-[#9aa1b2] hover:border-[#363d4d]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-xs text-white">🛺 Shared Auto</span>
-                      <span className="text-[10px] font-semibold text-emerald-400">Max 3</span>
-                    </div>
-                    <span className="text-[11px] text-[#9aa1b2] block">₹{splitFor3} per rider</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setVehicleType('CAB')}
-                    className={`p-3.5 rounded-xl border text-left transition duration-150 cursor-pointer ${
-                      vehicleType === 'CAB'
-                        ? 'border-emerald-500 bg-emerald-500/10 text-white shadow-xs'
-                        : 'border-[#262b36] bg-[#0f1115] text-[#9aa1b2] hover:border-[#363d4d]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-xs text-white">🚕 Shared Cab</span>
-                      <span className="text-[10px] font-semibold text-emerald-400">Max 4</span>
-                    </div>
-                    <span className="text-[11px] text-[#9aa1b2] block">₹{splitFor4} per rider</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Women-Only Ride Switch */}
-              <div
-                onClick={() => setWomenOnly(!womenOnly)}
-                className={`p-3.5 rounded-xl border cursor-pointer transition duration-150 flex items-center justify-between ${
-                  womenOnly
-                    ? 'border-pink-500/60 bg-pink-950/20'
-                    : 'border-[#262b36] bg-[#0f1115] hover:border-[#363d4d]'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                      womenOnly ? 'bg-pink-500/20 text-pink-400' : 'bg-[#171a21] text-[#9aa1b2]'
-                    }`}
-                  >
-                    <Shield size={16} />
-                  </div>
-                  <div>
-                    <div className={`text-xs font-semibold ${womenOnly ? 'text-pink-300' : 'text-white'}`}>
-                      Women-only ride
-                    </div>
-                    <div className="text-[11px] text-[#9aa1b2]">
-                      Match with RVITM female students only
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  className={`w-10 h-5 flex items-center rounded-full p-0.5 transition duration-150 ${
-                    womenOnly ? 'bg-pink-500' : 'bg-[#262b36]'
-                  }`}
-                >
-                  <div
-                    className={`bg-white w-4 h-4 rounded-full transition-transform duration-150 ${
-                      womenOnly ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </div>
-              </div>
-
-              {/* Alert Message */}
-              {alertMsg && (
-                <div
-                  className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
-                    alertMsg.type === 'error'
-                      ? 'bg-red-950/50 border border-red-500/50 text-red-200'
-                      : 'bg-emerald-950/50 border border-emerald-500/50 text-emerald-200'
-                  }`}
-                >
-                  <AlertCircle size={15} className="shrink-0" />
-                  <span>{alertMsg.text}</span>
-                </div>
-              )}
-
-              {/* Primary Match CTA */}
               <button
-                onClick={handleMatchRide}
-                disabled={matchingLoading}
-                className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0f1115] font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition duration-150 disabled:opacity-50 cursor-pointer"
+                type="button"
+                onClick={() => setActiveTab('post')}
+                className="min-h-[44px] px-5 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm inline-flex items-center gap-2 shadow-card transition-all duration-150 cursor-pointer"
               >
-                {matchingLoading ? (
-                  <>
-                    <Loader2 size={16} className="animate-spin text-[#0f1115]" />
-                    <span>Matching RVITM Riders...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Start or Join Ride</span>
-                    <ArrowRight size={15} />
-                  </>
-                )}
+                <Plus size={16} />
+                <span>Post a ride</span>
               </button>
             </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredPools.map((pool) => {
+                const seatsFilled = pool.members.length
+                const isFull = pool.seatsAvailable <= 0
+                const isMyPool = pool.members.some((m) => m.userId === currentUser?.id)
+                const perPerson = estimatePerPersonFare(pool)
+                const departTime = formatDepartureTime(pool.expiresAt)
+                const minsLeft = getMinutesUntil(pool.expiresAt)
+                const fillPercent = Math.min(100, Math.round((seatsFilled / pool.maxSeats) * 100))
 
-            {/* Active Pools List */}
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-5 shadow-sm space-y-3">
-              <div className="flex items-center justify-between border-b border-[#262b36] pb-3">
-                <span className="text-xs font-bold text-white flex items-center gap-2">
-                  <Users size={14} className="text-emerald-400" />
-                  <span>Active RVITM Rides ({activePools.length})</span>
-                </span>
-                <span className="text-[11px] text-[#848b9c]">Auto-updates</span>
-              </div>
-
-              {activePools.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#848b9c] space-y-1">
-                  <p className="font-semibold text-white">No active rides right now</p>
-                  <p className="text-[11px]">Tap &quot;Start or Join Ride&quot; above to create the first ride pool!</p>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {activePools.map((pool) => {
-                    const isFull = pool.seatsAvailable <= 0
-                    const isMyPool = pool.members.some((m) => m.userId === currentUser?.id)
-
-                    return (
-                      <div
-                        key={pool.id}
-                        onClick={() => router.push(`/pool/${pool.id}`)}
-                        className="p-3.5 rounded-xl border border-[#262b36] hover:border-emerald-500/50 bg-[#0f1115] transition duration-150 cursor-pointer group"
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs font-bold text-white group-hover:text-emerald-400 transition-colors">
-                            {pool.hub.name} ➔ RVITM
-                          </span>
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                              isFull
-                                ? 'bg-red-950/60 text-red-300 border border-red-500/40'
-                                : 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/40'
-                            }`}
-                          >
-                            {isFull ? 'FULL' : `${pool.seatsAvailable} open`}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between text-xs text-[#848b9c]">
-                          <div className="flex items-center gap-2">
-                            <span>{pool.vehicleType === 'AUTO' ? '🛺 Auto' : '🚕 Cab'}</span>
-                            <span>•</span>
-                            <span>{pool.members.length}/{pool.maxSeats} riders</span>
-                            {pool.womenOnly && (
-                              <>
-                                <span>•</span>
-                                <span className="text-pink-400 font-semibold">Women pool</span>
-                              </>
-                            )}
-                          </div>
-
-                          <span className="text-emerald-400 font-semibold flex items-center gap-0.5 text-xs">
-                            {isMyPool ? 'Joined' : 'Join'} <ChevronRight size={13} />
+                return (
+                  <article
+                    key={pool.id}
+                    className="bg-surface border border-line rounded-card p-5 shadow-card flex flex-col justify-between gap-4 hover:border-line-strong transition-all duration-150"
+                  >
+                    <div className="space-y-3">
+                      {/* Route in small muted text + Mode badge */}
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-medium text-muted leading-snug">
+                          {pool.hub.name} → RVITM
+                        </p>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {pool.womenOnly && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-btn bg-women-bg border border-women-border text-women-text">
+                              Women
+                            </span>
+                          )}
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-btn bg-subtle text-ink">
+                            {pool.vehicleType === 'AUTO' ? 'Auto' : 'Cab'}
                           </span>
                         </div>
                       </div>
-                    )
-                  })}
-                </div>
-              )}
+
+                      {/* Departure time in large bold text */}
+                      <div>
+                        <div className="text-2xl font-extrabold text-ink tracking-tight tabular-nums">
+                          {departTime}
+                        </div>
+                        <div className="text-xs text-muted flex items-center gap-1 mt-0.5">
+                          <Clock size={12} />
+                          <span>Leaves in {minsLeft} min</span>
+                        </div>
+                      </div>
+
+                      {/* Seat occupancy & Fare split */}
+                      <div className="space-y-2 pt-1">
+                        <div className="text-sm font-bold text-ink">
+                          {seatsFilled} of {pool.maxSeats} seats filled
+                        </div>
+                        <div className="w-full h-1.5 bg-subtle rounded-full overflow-hidden">
+                          <div
+                            style={{ width: `${fillPercent}%` }}
+                            className="h-full bg-accent rounded-full transition-all duration-150"
+                          />
+                        </div>
+                        <div className="text-sm text-muted">
+                          ₹{perPerson} per person · UPI split
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Full-width Join ride button */}
+                    <button
+                      type="button"
+                      disabled={(!isMyPool && isFull) || joiningPoolId === pool.id}
+                      onClick={() => handleJoinPool(pool)}
+                      className={`w-full min-h-[44px] px-4 rounded-btn font-bold text-sm flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] cursor-pointer ${
+                        isMyPool
+                          ? 'bg-nav-active-bg text-nav-active-text border border-line hover:bg-subtle'
+                          : isFull
+                          ? 'bg-subtle text-muted cursor-not-allowed'
+                          : 'bg-accent hover:bg-accent-hover text-accent-contrast shadow-card'
+                      }`}
+                    >
+                      {joiningPoolId === pool.id ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin" />
+                          <span>Joining...</span>
+                        </>
+                      ) : isMyPool ? (
+                        <span>Joined · Open ride</span>
+                      ) : isFull ? (
+                        <span>Ride full</span>
+                      ) : (
+                        <span>Join ride</span>
+                      )}
+                    </button>
+                  </article>
+                )
+              })}
             </div>
+          )}
+
+          {/* "Your next ride" summary strip below the grid */}
+          {poolsLoading ? (
+            <div className="bg-surface border border-line rounded-card p-4 sm:p-5 shadow-card animate-pulse flex items-center justify-between gap-4">
+              <div className="space-y-2">
+                <div className="h-3.5 w-24 bg-subtle rounded-btn" />
+                <div className="h-5 w-60 bg-subtle rounded-btn" />
+              </div>
+              <div className="h-11 w-28 bg-subtle rounded-btn" />
+            </div>
+          ) : (
+            <section
+              aria-label="Your next ride"
+              className="bg-surface border border-line rounded-card p-4 sm:p-5 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="space-y-1">
+                <div className="text-xs font-bold uppercase tracking-wider text-nav-active-text">
+                  Your next ride
+                </div>
+                {myNextRide ? (
+                  <>
+                    <div className="text-base font-extrabold text-ink">
+                      {myNextRide.hub.name} → RVITM • {formatDepartureTime(myNextRide.expiresAt)}
+                    </div>
+                    <p className="text-xs text-muted">
+                      {myNextRide.members.length} of {myNextRide.maxSeats} seats filled · ₹{estimatePerPersonFare(myNextRide)} per person · UPI split
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-sm font-bold text-ink">
+                      No upcoming ride joined yet
+                    </div>
+                    <p className="text-xs text-muted">
+                      Join a ride leaving soon above or post your own ride from any RVITM hub.
+                    </p>
+                  </>
+                )}
+              </div>
+
+              {myNextRide ? (
+                <Link
+                  href={`/pool/${myNextRide.id}`}
+                  className="min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-150 shrink-0"
+                >
+                  <span>View details</span>
+                  <ChevronRight size={16} />
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('my-rides')}
+                  className="min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-150 shrink-0 cursor-pointer"
+                >
+                  <span>View details</span>
+                  <ChevronRight size={16} />
+                </button>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: POST A RIDE (All Pickup Hub + Distance + Match/Create + Map functionality preserved) */}
+      {activeTab === 'post' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+                Post a ride
+              </h1>
+              <p className="text-sm text-muted mt-1">
+                Pick a transit stop, preview distance &amp; split fare, and match with RVITM peers.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('find')}
+              className="min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm self-start sm:self-center transition-all duration-150 cursor-pointer"
+            >
+              Back to rides
+            </button>
           </div>
 
-          {/* Right Column (7 cols): Google Route Map */}
-          <div className="lg:col-span-7 space-y-4">
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-5 shadow-sm space-y-3">
-              <div className="flex items-center justify-between">
+          {/* Fixed Campus Destination Card */}
+          <div className="bg-surface border border-line rounded-card p-4 sm:p-5 shadow-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-btn bg-nav-active-bg text-nav-active-text flex items-center justify-center shrink-0">
+                <School size={22} />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-nav-active-text uppercase tracking-wider">
+                  Fixed Destination • College Campus
+                </div>
+                <h2 className="text-base font-extrabold text-ink mt-0.5">
+                  {DESTINATION_RVITM.name}
+                </h2>
+                <p className="text-xs text-muted">
+                  {DESTINATION_RVITM.area} • {DESTINATION_RVITM.lat.toFixed(4)}, {DESTINATION_RVITM.lng.toFixed(4)}
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-bold px-3 py-1.5 rounded-btn bg-page border border-line text-muted">
+              All rides terminate at RVITM
+            </span>
+          </div>
+
+          {/* 6 Fixed Pickup Locations Grid */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-ink flex items-center gap-2">
+                <Navigation size={16} className="text-accent" />
+                <span>Select pickup stop</span>
+              </h2>
+              <span className="text-xs text-muted">6 Fixed RVITM Hubs</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {PICKUP_LOCATIONS.map((loc) => {
+                const isSelected = selectedLocation.id === loc.id
+
+                return (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    onClick={() => handleSelectLocation(loc)}
+                    className={`w-full min-h-[72px] p-4 rounded-card border text-left transition-all duration-150 flex items-center justify-between cursor-pointer ${
+                      isSelected
+                        ? 'border-accent bg-nav-active-bg shadow-card'
+                        : 'border-line bg-surface hover:border-line-strong hover:bg-subtle shadow-card'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-btn flex items-center justify-center shrink-0 transition-colors duration-150 ${
+                          isSelected
+                            ? 'bg-accent text-accent-contrast'
+                            : 'bg-page border border-line text-accent'
+                        }`}
+                      >
+                        <MapPin size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-sm font-bold truncate ${isSelected ? 'text-nav-active-text' : 'text-ink'}`}>
+                            {loc.name}
+                          </span>
+                          {loc.type === 'METRO' && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-surface border border-line text-nav-active-text shrink-0">
+                              Metro
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs text-muted block truncate mt-0.5">
+                          {loc.area}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pl-2 shrink-0">
+                      {isSelected ? (
+                        <div className="w-6 h-6 rounded-full bg-accent text-accent-contrast flex items-center justify-center">
+                          <Check size={14} className="stroke-[3]" />
+                        </div>
+                      ) : (
+                        <ChevronRight size={16} className="text-muted" />
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+
+          {/* Distance Result & Route Map + Form */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-5 space-y-5">
+              {/* Distance Result / Loading / Error */}
+              {distanceLoading ? (
+                <div className="bg-surface border border-line rounded-card p-6 shadow-card space-y-3 animate-pulse">
+                  <div className="h-4 w-32 bg-subtle rounded-btn" />
+                  <div className="h-7 w-56 bg-subtle rounded-btn" />
+                  <div className="grid grid-cols-3 gap-2.5 pt-2">
+                    <div className="h-16 bg-subtle rounded-btn" />
+                    <div className="h-16 bg-subtle rounded-btn" />
+                    <div className="h-16 bg-subtle rounded-btn" />
+                  </div>
+                </div>
+              ) : distanceError ? (
+                <div
+                  role="alert"
+                  className="bg-danger-bg border border-danger-border rounded-card p-5 flex items-center justify-between gap-3 text-danger-text shadow-card"
+                >
+                  <div className="flex items-start gap-2.5 text-xs font-medium">
+                    <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold text-sm">Route calculation failed</div>
+                      <div>{distanceError}</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fetchDistance(selectedLocation)}
+                    className="min-h-[44px] px-4 rounded-btn bg-danger-solid hover:bg-danger-solid-hover text-accent-contrast text-xs font-bold shrink-0 transition-all duration-150 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : distanceData ? (
+                <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
+                  <div className="flex items-start justify-between gap-3 border-b border-line pb-3.5">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                        <span className="text-[11px] font-bold text-nav-active-text uppercase tracking-wider">
+                          Route Estimate
+                        </span>
+                        {distanceData.cached && (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-subtle text-muted">
+                            24h cached
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-lg font-extrabold text-ink tracking-tight">
+                        {distanceData.formattedResult}
+                      </h3>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-base font-extrabold text-accent">
+                        {distanceData.distanceKm} km
+                      </div>
+                      <div className="text-xs text-muted">
+                        ~{distanceData.durationMin} min
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5 text-center">
+                    <div className="bg-page border border-line rounded-btn p-2.5">
+                      <span className="text-[11px] text-muted block font-medium">3 in Auto</span>
+                      <span className="text-sm font-extrabold text-ink mt-0.5 block">₹{splitFor3}</span>
+                    </div>
+                    <div className="bg-page border border-line rounded-btn p-2.5">
+                      <span className="text-[11px] text-muted block font-medium">2 in Auto</span>
+                      <span className="text-sm font-extrabold text-ink mt-0.5 block">₹{splitFor2}</span>
+                    </div>
+                    <div className="bg-page border border-line rounded-btn p-2.5">
+                      <span className="text-[11px] text-muted block font-medium">4 in Cab</span>
+                      <span className="text-sm font-extrabold text-ink mt-0.5 block">₹{splitFor4}</span>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Post Ride Form Card */}
+              <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Navigation size={16} className="text-emerald-400" />
-                    <span>Commute Route to RVITM</span>
+                  <h3 className="text-base font-extrabold text-ink">
+                    Ride details
                   </h3>
-                  <p className="text-xs text-[#848b9c]">
-                    Pickup: <strong className="text-white">{selectedLocation.name}</strong> ➔ Campus Gate
+                  <p className="text-xs text-muted mt-0.5">
+                    From <strong className="text-ink">{selectedLocation.name}</strong> → RVITM campus
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="space-y-2">
+                  <span className="block text-xs font-bold text-ink">
+                    Select vehicle mode
+                  </span>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setVehicleType('AUTO')}
+                      className={`min-h-[60px] p-3.5 rounded-btn border text-left transition-all duration-150 cursor-pointer ${
+                        vehicleType === 'AUTO'
+                          ? 'border-accent bg-nav-active-bg text-nav-active-text'
+                          : 'border-line bg-surface text-ink hover:bg-subtle'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-0.5">
+                        <span className="font-bold text-xs">🛺 Shared Auto</span>
+                        <span className="text-[11px] font-bold">Max 3</span>
+                      </div>
+                      <span className="text-xs text-muted block">₹{splitFor3} per person</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setVehicleType('CAB')}
+                      className={`min-h-[60px] p-3.5 rounded-btn border text-left transition-all duration-150 cursor-pointer ${
+                        vehicleType === 'CAB'
+                          ? 'border-accent bg-nav-active-bg text-nav-active-text'
+                          : 'border-line bg-surface text-ink hover:bg-subtle'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-0.5">
+                        <span className="font-bold text-xs">🚕 Shared Cab</span>
+                        <span className="text-[11px] font-bold">Max 4</span>
+                      </div>
+                      <span className="text-xs text-muted block">₹{splitFor4} per person</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Accessible Women-Only Toggle */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={womenOnly}
+                  onClick={() => setWomenOnly(!womenOnly)}
+                  className={`w-full min-h-[56px] p-3.5 rounded-btn border text-left transition-all duration-150 flex items-center justify-between cursor-pointer ${
+                    womenOnly
+                      ? 'border-women-border bg-women-bg'
+                      : 'border-line bg-page hover:bg-subtle'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`w-8 h-8 rounded-btn flex items-center justify-center ${
+                        womenOnly ? 'bg-surface text-women-text border border-women-border' : 'bg-surface border border-line text-muted'
+                      }`}
+                    >
+                      <Shield size={16} />
+                    </div>
+                    <div>
+                      <div className={`text-xs font-bold ${womenOnly ? 'text-women-text' : 'text-ink'}`}>
+                        Women-only ride
+                      </div>
+                      <div className="text-xs text-muted">
+                        Match with RVITM female riders only
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`w-10 h-5 flex items-center rounded-full p-0.5 transition-all duration-150 shrink-0 ${
+                      womenOnly ? 'bg-accent' : 'bg-line-strong'
+                    }`}
+                  >
+                    <div
+                      className={`bg-surface w-4 h-4 rounded-full shadow-card transition-transform duration-150 ${
+                        womenOnly ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {alertMsg && (
+                  <div
+                    role="alert"
+                    className={`p-3 rounded-card text-xs font-medium flex items-center gap-2 border ${
+                      alertMsg.type === 'error'
+                        ? 'bg-danger-bg border-danger-border text-danger-text'
+                        : 'bg-success-bg border-success-border text-success-text'
+                    }`}
+                  >
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{alertMsg.text}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleMatchRide}
+                  disabled={matchingLoading}
+                  className="w-full min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all duration-150 active:scale-[0.99] disabled:opacity-50 cursor-pointer"
+                >
+                  {matchingLoading ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" />
+                      <span>Matching RVITM riders...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Post &amp; match ride</span>
+                      <ArrowRight size={16} />
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Right Column: Live Map */}
+            <div className="lg:col-span-7">
+              <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
+                      <Navigation size={16} className="text-accent" />
+                      <span>Route to RVITM</span>
+                    </h3>
+                    <p className="text-xs text-muted">
+                      {selectedLocation.name} → Campus Gate
+                    </p>
+                  </div>
+
                   <a
                     href={`https://www.google.com/maps/dir/?api=1&origin=${selectedLocation.lat},${selectedLocation.lng}&destination=${DESTINATION_RVITM.lat},${DESTINATION_RVITM.lng}&travelmode=driving`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title="Open live navigation in Google Maps"
-                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold transition shadow-sm cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-btn border border-line bg-surface hover:bg-nav-active-bg text-nav-active-text text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-150 self-start sm:self-auto whitespace-nowrap shrink-0"
                   >
                     <Navigation size={13} />
                     <span>Open in Google Maps</span>
-                    <span className="text-[11px]">↗</span>
+                    <ExternalLink size={12} />
                   </a>
-
-                  <div className="text-right">
-                    <span className="text-xs font-bold text-emerald-400 block">
-                      {distanceData?.distanceKm ? `${distanceData.distanceKm} km` : '...'}
-                    </span>
-                    <span className="text-[10px] text-[#848b9c]">
-                      ~{distanceData?.durationMin || '...'} min drive
-                    </span>
-                  </div>
                 </div>
-              </div>
 
-              {/* Map Container */}
-              <div className="h-[420px] lg:h-[500px] w-full rounded-xl overflow-hidden border border-[#262b36]">
-                <GoogleRouteMap
-                  pickup={selectedLocation}
-                  destination={DESTINATION_RVITM}
-                  routeGeometry={distanceData?.routeGeometry}
-                  distanceKm={distanceData?.distanceKm}
-                  durationMin={distanceData?.durationMin}
-                />
-              </div>
-
-              {/* Bottom Telemetry Strip */}
-              <div className="p-3 rounded-xl border border-[#262b36] bg-[#0f1115] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 text-[#848b9c]">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span>Equal UPI Split: ₹{splitFor3} each for 3 auto riders</span>
+                <div className="h-[380px] lg:h-[460px] w-full rounded-card overflow-hidden border border-line">
+                  <GoogleRouteMap
+                    pickup={selectedLocation}
+                    destination={DESTINATION_RVITM}
+                    routeGeometry={distanceData?.routeGeometry}
+                    distanceKm={distanceData?.distanceKm}
+                    durationMin={distanceData?.durationMin}
+                  />
                 </div>
-                <span className="text-emerald-400 font-medium text-[11px]">
-                  Zero platform commission
-                </span>
               </div>
             </div>
           </div>
         </div>
-      </main>
-    </div>
+      )}
+
+      {/* TAB 3: MY RIDES */}
+      {activeTab === 'my-rides' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+                My rides
+              </h1>
+              <p className="text-sm text-muted mt-1">
+                Active shared rides you have joined or lead to RVITM.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('post')}
+              className="min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm inline-flex items-center gap-2 shadow-card transition-all duration-150 self-start sm:self-center whitespace-nowrap cursor-pointer"
+            >
+              <span>+ Post a ride</span>
+            </button>
+          </div>
+
+          {poolsLoading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <RideCardSkeleton />
+              <RideCardSkeleton />
+            </div>
+          ) : myPools.length === 0 ? (
+            <div className="bg-surface border border-line rounded-card p-8 sm:p-10 text-center shadow-card space-y-4">
+              <div className="w-12 h-12 rounded-card bg-nav-active-bg text-accent mx-auto flex items-center justify-center">
+                <Users size={22} />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-ink">
+                  No rides yet, post the first one
+                </h2>
+                <p className="text-sm text-muted max-w-md mx-auto">
+                  You haven&apos;t joined an active ride pool yet. Browse open rides or start one now.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('find')}
+                  className="min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm transition-all duration-150 cursor-pointer"
+                >
+                  Find a ride
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('post')}
+                  className="min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm transition-all duration-150 cursor-pointer"
+                >
+                  Post a ride
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {myPools.map((pool) => {
+                const isLead = pool.leadId === currentUser?.id
+                const perPerson = estimatePerPersonFare(pool)
+                return (
+                  <article
+                    key={pool.id}
+                    className="bg-surface border border-line rounded-card p-5 shadow-card flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-medium text-muted">
+                          {pool.hub.name} → RVITM
+                        </p>
+                        {isLead && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-btn bg-nav-active-bg text-nav-active-text shrink-0">
+                            Lead
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-2xl font-extrabold text-ink tabular-nums">
+                        {formatDepartureTime(pool.expiresAt)}
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-ink">
+                          {pool.members.length} of {pool.maxSeats} seats filled
+                        </div>
+                        <div className="text-sm text-muted">
+                          ₹{perPerson} per person · UPI split
+                        </div>
+                        {pool.vehicleNumber && (
+                          <div className="text-xs font-bold text-nav-active-text pt-1">
+                            Plate: {pool.vehicleNumber}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <Link
+                      href={`/pool/${pool.id}`}
+                      className="w-full min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm flex items-center justify-center gap-1.5 transition-all duration-150"
+                    >
+                      <span>View details</span>
+                      <ChevronRight size={16} />
+                    </Link>
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: UPI PAYMENTS */}
+      {activeTab === 'payments' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+                UPI payments
+              </h1>
+              <p className="text-sm text-muted mt-1">
+                Direct peer-to-peer fare settlement. Zero commission or middleman fees.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-success-bg border border-success-border text-success-text text-xs font-bold self-start sm:self-center">
+              <CheckCircle2 size={14} />
+              <span>0% platform fee</span>
+            </span>
+          </div>
+
+          {/* Student UPI Profile Summary */}
+          <div className="bg-surface border border-line rounded-card p-5 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold text-muted uppercase tracking-wider">
+                Your registered UPI ID
+              </div>
+              <div className="text-base font-extrabold text-ink mt-0.5">
+                {currentUser?.defaultUpiId || 'Configured on verified student profile'}
+              </div>
+            </div>
+            <div className="text-xs text-muted">
+              Supports GPay, PhonePe, Paytm, and BHIM
+            </div>
+          </div>
+
+          {poolsLoading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <RideCardSkeleton />
+              <RideCardSkeleton />
+            </div>
+          ) : myPools.length === 0 ? (
+            <div className="bg-surface border border-line rounded-card p-8 sm:p-10 text-center shadow-card space-y-4">
+              <div className="w-12 h-12 rounded-card bg-nav-active-bg text-accent mx-auto flex items-center justify-center">
+                <QrCode size={22} />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-ink">
+                  No rides yet, post the first one
+                </h2>
+                <p className="text-sm text-muted max-w-md mx-auto">
+                  Join or post a ride first—your UPI split QR code and settlement tracker will appear right here.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('find')}
+                className="min-h-[44px] px-5 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm inline-flex items-center gap-2 shadow-card transition-all duration-150 cursor-pointer"
+              >
+                <span>Find a ride</span>
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {myPools.map((pool) => {
+                const myMember = pool.members.find((m) => m.userId === currentUser?.id)
+                const leadMember = pool.members.find((m) => m.userId === pool.leadId)
+                const isLead = pool.leadId === currentUser?.id
+                const isPaid = myMember?.status === 'PAID'
+                const leadUpi =
+                  pool.lead?.defaultUpiId ||
+                  leadMember?.user?.defaultUpiId ||
+                  'campus.autosync@okaxis'
+                const leadName = pool.lead?.name || leadMember?.user?.name || 'Ride Lead'
+                const share =
+                  myMember?.shareAmt ||
+                  (pool.totalFare
+                    ? Math.round((pool.totalFare / Math.max(1, pool.members.length)) * 100) / 100
+                    : null)
+                const upiDeepLink = share
+                  ? `upi://pay?pa=${encodeURIComponent(leadUpi)}&pn=${encodeURIComponent(leadName)}&am=${share.toFixed(2)}&cu=INR&tn=AutoSync_${pool.id}`
+                  : null
+
+                return (
+                  <article
+                    key={`pay-${pool.id}`}
+                    className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4"
+                  >
+                    <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
+                      <div>
+                        <p className="text-xs font-medium text-muted">
+                          {pool.hub.name} → RVITM
+                        </p>
+                        <h3 className="text-base font-extrabold text-ink mt-0.5">
+                          {pool.totalFare ? `Total fare: ₹${pool.totalFare}` : 'Fare split pending'}
+                        </h3>
+                      </div>
+                      <span
+                        className={`text-xs font-bold px-2.5 py-1 rounded-btn ${
+                          isPaid || isLead
+                            ? 'bg-success-bg border border-success-border text-success-text'
+                            : 'bg-warning-bg border border-warning-border text-warning-text'
+                        }`}
+                      >
+                        {isLead ? 'Ride Lead' : isPaid ? 'Paid' : 'Pending'}
+                      </span>
+                    </div>
+
+                    {upiDeepLink && share ? (
+                      <div className="flex flex-col items-center gap-3 py-1">
+                        <div className="text-center">
+                          <span className="text-xs text-muted block">Your UPI share</span>
+                          <span className="text-2xl font-extrabold text-ink">
+                            ₹{share.toFixed(2)}
+                          </span>
+                          <span className="text-xs text-muted block mt-0.5">
+                            Pay to {leadName} ({leadUpi})
+                          </span>
+                        </div>
+
+                        {!isLead && <UpiQrCode value={upiDeepLink} size={130} />}
+
+                        <div className="w-full flex flex-col sm:flex-row gap-2">
+                          {!isLead && (
+                            <a
+                              href={upiDeepLink}
+                              className="flex-1 min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm flex items-center justify-center transition-all duration-150"
+                            >
+                              Open UPI App
+                            </a>
+                          )}
+                          <Link
+                            href={`/pool/${pool.id}`}
+                            className="flex-1 min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm flex items-center justify-center transition-all duration-150"
+                          >
+                            Manage in ride room
+                          </Link>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <p className="text-xs text-muted">
+                          {isLead
+                            ? 'Enter the driver fare inside the ride room to generate UPI QR codes for your co-riders.'
+                            : 'Waiting for the Ride Lead to enter the driver fare inside the ride room.'}
+                        </p>
+                        <Link
+                          href={`/pool/${pool.id}`}
+                          className="w-full min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm flex items-center justify-center gap-1.5 transition-all duration-150"
+                        >
+                          <span>Open ride &amp; UPI split</span>
+                          <ChevronRight size={16} />
+                        </Link>
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </AppShell>
+  )
+}
+
+export default function RVITMDashboard() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-page p-6 sm:p-10 space-y-6 animate-pulse">
+          <div className="h-8 w-56 bg-subtle rounded-btn" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <RideCardSkeleton />
+            <RideCardSkeleton />
+            <RideCardSkeleton />
+          </div>
+        </div>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   )
 }

@@ -5,15 +5,14 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-
 import L from 'leaflet'
 import type { Hub, Destination, Pool } from '@/types'
 
-// Clean modern map icons with Emerald accents
 const createCustomIcon = (symbol: string, isHub: boolean = true) => {
   return L.divIcon({
     className: 'autosync-map-marker',
     html: `
       <div style="
         position: relative;
-        width: 34px;
-        height: 34px;
+        width: 36px;
+        height: 36px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -23,20 +22,21 @@ const createCustomIcon = (symbol: string, isHub: boolean = true) => {
           width: 100%;
           height: 100%;
           border-radius: 50%;
-          background: ${isHub ? 'rgba(16, 185, 129, 0.25)' : 'rgba(56, 189, 248, 0.2)'};
+          background: ${isHub ? 'var(--nav-active-bg)' : 'var(--bg-surface-subtle)'};
+          opacity: 0.9;
         "></div>
         <div style="
-          background: ${isHub ? '#10b981' : '#171a21'};
-          color: ${isHub ? '#0f1115' : '#ffffff'};
-          width: 28px;
-          height: 28px;
+          background: ${isHub ? 'var(--accent)' : 'var(--text-primary)'};
+          color: var(--accent-contrast);
+          width: 30px;
+          height: 30px;
           border-radius: 50%;
           display: flex;
           align-items: center;
           justify-content: center;
           font-size: 13px;
           font-weight: 700;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.6), 0 0 0 2px ${isHub ? '#10b981' : '#262b36'};
+          box-shadow: var(--shadow-popover), 0 0 0 2px var(--bg-surface);
           position: relative;
           z-index: 2;
           cursor: pointer;
@@ -45,8 +45,8 @@ const createCustomIcon = (symbol: string, isHub: boolean = true) => {
         </div>
       </div>
     `,
-    iconSize: [34, 34],
-    iconAnchor: [17, 17],
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
     popupAnchor: [0, -18],
   })
 }
@@ -81,7 +81,6 @@ export default function MapView({
   pools = [],
   routeCoords
 }: MapViewProps) {
-  // Bangalore RVITM default center
   const defaultCenter: [number, number] = [12.8731, 77.5789]
   const currentCenter: [number, number] = selectedHub
     ? [selectedHub.lat, selectedHub.lng]
@@ -90,7 +89,7 @@ export default function MapView({
     : defaultCenter
 
   const polylineCoords: [number, number][] =
-    routeCoords && routeCoords.length > 0
+    routeCoords && routeCoords.length >= 2
       ? routeCoords
       : selectedHub && selectedDest
       ? [
@@ -108,18 +107,17 @@ export default function MapView({
     : 'https://www.google.com/maps'
 
   return (
-    <div className="w-full h-full relative rounded-2xl overflow-hidden border border-[#262b36] shadow-md bg-[#12141a]">
-      {/* Floating Google Maps Direct Navigation Link */}
+    <div className="w-full h-full relative rounded-card overflow-hidden border border-line shadow-card bg-subtle">
       {selectedHub && (
         <a
           href={googleMapsUrl}
           target="_blank"
           rel="noopener noreferrer"
           title="Open in Google Maps"
-          className="absolute top-3 right-3 z-[1000] px-3 py-1.5 rounded-xl bg-[#0f1115]/90 hover:bg-[#171a21] border border-emerald-500/40 hover:border-emerald-500 text-emerald-400 hover:text-emerald-300 text-xs font-semibold shadow-lg flex items-center gap-1.5 transition backdrop-blur-md cursor-pointer group"
+          className="absolute top-3 right-3 z-[1000] min-h-[44px] px-3.5 rounded-btn bg-surface border border-line hover:border-line-strong hover:bg-nav-active-bg text-nav-active-text text-xs font-bold shadow-card flex items-center gap-1.5 transition duration-150 cursor-pointer group"
         >
           <span>Open in Google Maps</span>
-          <span className="text-[11px] group-hover:translate-x-0.5 transition-transform">↗</span>
+          <span className="text-[11px] group-hover:translate-x-0.5 transition-transform duration-150">↗</span>
         </a>
       )}
 
@@ -137,7 +135,6 @@ export default function MapView({
 
         <MapFlyTo center={currentCenter} />
 
-        {/* Pickup Hubs */}
         {hubs.map((hub) => {
           const icon =
             hub.type === 'METRO'
@@ -153,17 +150,17 @@ export default function MapView({
             >
               <Popup>
                 <div>
-                  <div className="font-bold text-white text-xs">
+                  <div className="font-bold text-ink text-xs">
                     {hub.name}
                   </div>
-                  <div className="text-[10px] text-emerald-400 font-medium mt-0.5">
+                  <div className="text-[11px] text-nav-active-text font-semibold mt-0.5">
                     Pickup Stop • 300m radius
                   </div>
                   <a
                     href={`https://www.google.com/maps/dir/?api=1&origin=${hub.lat},${hub.lng}&destination=${selectedDest?.lat || 12.8731},${selectedDest?.lng || 77.5789}&travelmode=driving`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-2 block text-center py-1 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-[11px] font-semibold transition"
+                    className="mt-2 min-h-[44px] flex items-center justify-center px-3 rounded-btn bg-nav-active-bg hover:bg-subtle border border-line text-nav-active-text text-xs font-bold transition duration-150"
                   >
                     Open in Google Maps ↗
                   </a>
@@ -173,7 +170,6 @@ export default function MapView({
           )
         })}
 
-        {/* Campus Destinations */}
         {destinations.map((dest) => (
           <Marker
             key={`dest-${dest.id}`}
@@ -182,17 +178,17 @@ export default function MapView({
           >
             <Popup>
               <div>
-                <div className="font-bold text-white text-xs">
+                <div className="font-bold text-ink text-xs">
                   {dest.name}
                 </div>
-                <div className="text-[10px] text-sky-400 font-medium mt-0.5">
+                <div className="text-[11px] text-muted font-semibold mt-0.5">
                   Campus Drop-Off
                 </div>
                 <a
                   href={`https://www.google.com/maps/dir/?api=1&origin=${selectedHub?.lat || 12.8850},${selectedHub?.lng || 77.5730}&destination=${dest.lat},${dest.lng}&travelmode=driving`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 block text-center py-1 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-[11px] font-semibold transition"
+                  className="mt-2 min-h-[44px] flex items-center justify-center px-3 rounded-btn bg-nav-active-bg hover:bg-subtle border border-line text-nav-active-text text-xs font-bold transition duration-150"
                 >
                   Open in Google Maps ↗
                 </a>
@@ -201,42 +197,40 @@ export default function MapView({
           </Marker>
         ))}
 
-        {/* Route Line in Emerald */}
-        {polylineCoords.length === 2 && (
+        {polylineCoords.length >= 2 && (
           <>
             <Polyline
               positions={polylineCoords}
               pathOptions={{
-                color: '#10b981',
+                className: 'autosync-route-halo',
                 weight: 6,
-                opacity: 0.25,
+                opacity: 0.22,
               }}
             />
             <Polyline
               positions={polylineCoords}
               pathOptions={{
-                color: '#10b981',
+                className: 'autosync-route-line',
                 weight: 3,
-                dashArray: '5, 8',
-                opacity: 0.9,
+                dashArray: '6, 8',
+                opacity: 0.95,
               }}
             />
           </>
         )}
       </MapContainer>
 
-      {/* Map Legend Overlay */}
-      <div className="absolute bottom-2.5 right-2.5 z-[400] bg-[#171a21]/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-[#262b36] text-[11px] shadow-lg flex items-center gap-3 text-white">
+      <div className="absolute bottom-2.5 right-2.5 z-[400] bg-surface/95 backdrop-blur-sm px-3 py-1.5 rounded-card border border-line text-[11px] shadow-card flex items-center gap-3 text-ink">
         <span className="flex items-center gap-1.5 font-medium">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
+          <span className="w-2 h-2 rounded-full bg-accent inline-block" />
           <span>Pickup Stop</span>
         </span>
         <span className="flex items-center gap-1.5 font-medium">
-          <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
+          <span className="w-2 h-2 rounded-full bg-ink inline-block" />
           <span>Campus Gate</span>
         </span>
         {pools.length > 0 && (
-          <span className="text-emerald-400 font-bold border-l border-[#262b36] pl-2 text-[10px]">
+          <span className="text-nav-active-text font-bold border-l border-line pl-2 text-[11px]">
             {pools.length} open {pools.length === 1 ? 'ride' : 'rides'}
           </span>
         )}

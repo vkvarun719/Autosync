@@ -21,17 +21,17 @@ import {
   DollarSign,
   UserPlus,
   RefreshCw,
-  Info,
   ExternalLink,
-  Navigation
+  Navigation,
+  AlertCircle
 } from 'lucide-react'
-import AutoSyncLogo from '@/components/Logo'
+import AppShell, { type NavTab } from '@/components/AppShell'
 import type { Pool, User } from '@/types'
 
 const MapView = dynamic(() => import('@/components/MapView'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-full min-h-[220px] bg-[#12141a] rounded-xl flex items-center justify-center text-[#9aa1b2] text-xs">
+    <div className="w-full h-full min-h-[220px] bg-subtle rounded-card flex items-center justify-center text-muted text-xs">
       Loading route map...
     </div>
   ),
@@ -58,20 +58,18 @@ export default function PoolWaitingRoomPage() {
   const [pool, setPool] = useState<Pool | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState('')
+  const [actionError, setActionError] = useState('')
   const [simulating, setSimulating] = useState(false)
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
 
-  // Status updates
   const [myStatus, setMyStatus] = useState('')
   const [sendingStatus, setSendingStatus] = useState(false)
 
-  // Fare settlement states (Ride Lead)
   const [fareInput, setFareInput] = useState('')
   const [splitMode, setSplitMode] = useState<'EQUAL' | 'PROPORTIONAL'>('EQUAL')
   const [settling, setSettling] = useState(false)
   const [selectedRiderForQr, setSelectedRiderForQr] = useState<string | null>(null)
 
-  // Safety & Vehicle Plate
   const [plateInput, setPlateInput] = useState('')
   const [savingPlate, setSavingPlate] = useState(false)
   const [sosModalOpen, setSosModalOpen] = useState(false)
@@ -98,6 +96,7 @@ export default function PoolWaitingRoomPage() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to fetch ride')
       setPool(data.pool)
+      setErrorMsg('')
       if (data.pool?.vehicleNumber) {
         setPlateInput(data.pool.vehicleNumber)
       }
@@ -119,7 +118,6 @@ export default function PoolWaitingRoomPage() {
     }
   }, [fetchPoolData])
 
-  // Countdown timer (10 mins from createdAt)
   const [timeLeft, setTimeLeft] = useState<string>('10:00')
   useEffect(() => {
     if (!pool?.createdAt) return
@@ -138,9 +136,27 @@ export default function PoolWaitingRoomPage() {
     return () => clearInterval(timer)
   }, [pool?.createdAt])
 
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' })
+      })
+    } catch {}
+    localStorage.removeItem('autosync_user')
+    localStorage.removeItem('autosync_token')
+    router.push('/login')
+  }
+
+  const handleNavTab = (tab: NavTab) => {
+    router.push(`/dashboard?tab=${tab}`)
+  }
+
   const handleSimulateRider = async () => {
     if (!poolId) return
     setSimulating(true)
+    setActionError('')
     try {
       const res = await fetch(`/api/pools/${poolId}/simulate-rider`, {
         method: 'POST',
@@ -149,7 +165,7 @@ export default function PoolWaitingRoomPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to simulate student')
       await fetchPoolData()
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Simulation failed')
+      setActionError(err instanceof Error ? err.message : 'Simulation failed')
     } finally {
       setSimulating(false)
     }
@@ -158,6 +174,7 @@ export default function PoolWaitingRoomPage() {
   const handleSendQuickStatus = async (status: string) => {
     if (!poolId || !currentUser) return
     setSendingStatus(true)
+    setActionError('')
     try {
       const res = await fetch(`/api/pools/${poolId}/status`, {
         method: 'POST',
@@ -167,8 +184,8 @@ export default function PoolWaitingRoomPage() {
       if (!res.ok) throw new Error('Status update failed')
       setMyStatus(status)
       await fetchPoolData()
-    } catch (err) {
-      console.error(err)
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not update status')
     } finally {
       setSendingStatus(false)
     }
@@ -177,6 +194,7 @@ export default function PoolWaitingRoomPage() {
   const handleSavePlate = async () => {
     if (!poolId || !plateInput.trim()) return
     setSavingPlate(true)
+    setActionError('')
     try {
       const res = await fetch(`/api/pools/${poolId}`, {
         method: 'PATCH',
@@ -187,8 +205,8 @@ export default function PoolWaitingRoomPage() {
       await fetchPoolData()
       setCopyFeedback('Auto registration number saved!')
       setTimeout(() => setCopyFeedback(null), 2500)
-    } catch (err) {
-      console.error(err)
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not save vehicle plate')
     } finally {
       setSavingPlate(false)
     }
@@ -197,11 +215,12 @@ export default function PoolWaitingRoomPage() {
   const handleCalculateFare = async () => {
     const total = parseFloat(fareInput)
     if (isNaN(total) || total <= 0) {
-      alert('Please enter a valid fare amount in ₹ INR')
+      setActionError('Please enter a valid fare amount in ₹ INR.')
       return
     }
 
     setSettling(true)
+    setActionError('')
     try {
       const res = await fetch(`/api/pools/${poolId}/settle`, {
         method: 'POST',
@@ -215,7 +234,7 @@ export default function PoolWaitingRoomPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to calculate split')
       await fetchPoolData()
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Calculation failed')
+      setActionError(err instanceof Error ? err.message : 'Calculation failed')
     } finally {
       setSettling(false)
     }
@@ -223,6 +242,7 @@ export default function PoolWaitingRoomPage() {
 
   const handleMarkPaid = async (targetUserId: string) => {
     if (!poolId) return
+    setActionError('')
     try {
       await fetch(`/api/pools/${poolId}/mark-paid`, {
         method: 'POST',
@@ -230,13 +250,14 @@ export default function PoolWaitingRoomPage() {
         body: JSON.stringify({ userId: targetUserId }),
       })
       await fetchPoolData()
-    } catch (err) {
-      console.error(err)
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not mark paid')
     }
   }
 
   const handleTransferLead = async (newLeadId: string) => {
     if (!poolId) return
+    setActionError('')
     try {
       await fetch(`/api/pools/${poolId}`, {
         method: 'PATCH',
@@ -244,8 +265,8 @@ export default function PoolWaitingRoomPage() {
         body: JSON.stringify({ leadId: newLeadId }),
       })
       await fetchPoolData()
-    } catch (err) {
-      console.error(err)
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not transfer lead')
     }
   }
 
@@ -267,7 +288,7 @@ export default function PoolWaitingRoomPage() {
   const handleCopyTripShare = () => {
     if (!pool) return
     const ridersList = pool.members.map((m) => m.user.name).join(', ')
-    const shareText = `🚨 AutoSync Ride Share\n📍 Route: ${pool.hub.name} ➔ ${pool.destination.name}\n🛺 Vehicle: ${pool.vehicleType} ${pool.vehicleNumber ? `[${pool.vehicleNumber}]` : '(Not registered)'}\n👥 Students: ${ridersList}\n🔗 Link: ${window.location.href}`
+    const shareText = `AutoSync Ride Share\nRoute: ${pool.hub.name} -> ${pool.destination.name}\nVehicle: ${pool.vehicleType} ${pool.vehicleNumber ? `[${pool.vehicleNumber}]` : '(Not registered)'}\nStudents: ${ridersList}\nLink: ${window.location.href}`
 
     navigator.clipboard.writeText(shareText)
     setCopyFeedback('Ride share text copied!')
@@ -280,27 +301,44 @@ export default function PoolWaitingRoomPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-[#9aa1b2] bg-[#0f1115]">
-        <Loader2 size={32} className="animate-spin text-emerald-400 mb-3" />
-        <p className="text-sm font-semibold text-white">Opening ride room...</p>
-      </div>
+      <AppShell activeTab="my-rides" onSelectTab={handleNavTab} currentUser={currentUser} onLogout={handleLogout}>
+        <div className="space-y-6 animate-pulse">
+          <div className="h-10 w-64 bg-subtle rounded-btn" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 space-y-6">
+              <div className="h-72 bg-surface border border-line rounded-card shadow-card" />
+              <div className="h-56 bg-surface border border-line rounded-card shadow-card" />
+            </div>
+            <div className="lg:col-span-5 space-y-6">
+              <div className="h-72 bg-surface border border-line rounded-card shadow-card" />
+              <div className="h-44 bg-surface border border-line rounded-card shadow-card" />
+            </div>
+          </div>
+        </div>
+      </AppShell>
     )
   }
 
   if (!pool) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-[#f1f3f7] bg-[#0f1115]">
-        <div className="w-12 h-12 rounded-xl bg-red-950/50 text-red-400 flex items-center justify-center mb-3 border border-red-500/40">
-          <AlertTriangle size={22} />
+      <AppShell activeTab="my-rides" onSelectTab={handleNavTab} currentUser={currentUser} onLogout={handleLogout}>
+        <div className="bg-surface border border-line rounded-card p-8 text-center shadow-card max-w-md mx-auto space-y-4">
+          <div className="w-12 h-12 rounded-card bg-danger-bg border border-danger-border text-danger-text flex items-center justify-center mx-auto">
+            <AlertTriangle size={22} />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-base font-extrabold text-ink">Ride not found</h1>
+            <p className="text-sm text-muted">{errorMsg || 'This ride pool may have expired or been closed.'}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard')}
+            className="min-h-[44px] px-5 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm transition-all duration-150 cursor-pointer"
+          >
+            Back to rides
+          </button>
         </div>
-        <p className="text-sm font-semibold text-white mb-2">{errorMsg || 'Ride not found'}</p>
-        <button
-          onClick={() => router.push('/dashboard')}
-          className="text-xs text-emerald-400 font-semibold underline"
-        >
-          Return to Dashboard
-        </button>
-      </div>
+      </AppShell>
     )
   }
 
@@ -308,86 +346,104 @@ export default function PoolWaitingRoomPage() {
   const isFull = pool.seatsAvailable <= 0
 
   return (
-    <div className="min-h-screen bg-[#0f1115] text-[#f1f3f7] flex flex-col selection:bg-emerald-500 selection:text-[#0f1115]">
-      {/* Navbar */}
-      <header className="w-full border-b border-[#262b36] sticky top-0 z-40 bg-[#0f1115]/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-18 flex items-center justify-between">
+    <AppShell activeTab="my-rides" onSelectTab={handleNavTab} currentUser={currentUser} onLogout={handleLogout}>
+      <div className="space-y-6">
+        {/* Top Action Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <button
+            type="button"
             onClick={() => router.push('/dashboard')}
-            className="flex items-center gap-1.5 text-xs font-semibold text-[#9aa1b2] hover:text-white transition duration-150 py-2 px-3 rounded-lg border border-[#262b36] bg-[#171a21]"
+            className="min-h-[44px] px-3.5 rounded-btn border border-line bg-surface hover:bg-subtle text-ink text-sm font-bold inline-flex items-center gap-1.5 shadow-card transition-all duration-150 cursor-pointer"
           >
             <ChevronLeft size={16} />
-            <span>Dashboard</span>
+            <span>Back to rides</span>
           </button>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <span
-              className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+              className={`text-xs font-bold px-3 py-1.5 rounded-btn border ${
                 isFull
-                  ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/40'
-                  : 'bg-[#202530] text-[#9aa1b2] border border-[#262b36]'
+                  ? 'bg-success-bg border-success-border text-success-text'
+                  : 'bg-nav-active-bg border-line text-nav-active-text'
               }`}
             >
               {isFull ? 'Ride Full' : `${pool.seatsAvailable} seat${pool.seatsAvailable > 1 ? 's' : ''} left`}
             </span>
 
-            <span className="text-xs font-medium text-white px-2.5 py-1 rounded-full border border-[#262b36] bg-[#171a21]">
-              ⏱️ {timeLeft}
+            <span className="text-xs font-extrabold text-ink px-3 py-1.5 rounded-btn border border-line bg-surface tabular-nums">
+              ⏱ {timeLeft}
             </span>
 
             <button
+              type="button"
               onClick={fetchPoolData}
+              aria-label="Refresh ride"
               title="Refresh"
-              className="w-9 h-9 rounded-lg border border-[#262b36] bg-[#171a21] hover:bg-[#1c202a] text-[#9aa1b2] hover:text-white flex items-center justify-center transition"
+              className="min-w-[44px] min-h-[44px] rounded-btn border border-line bg-surface hover:bg-subtle text-muted hover:text-ink flex items-center justify-center shadow-card transition-all duration-150 cursor-pointer"
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={15} />
             </button>
           </div>
         </div>
-      </header>
 
-      {/* SOS Alert Bar */}
-      {(pool.sosTriggered || sosModalOpen) && (
-        <div className="max-w-6xl mx-auto w-full px-4 sm:px-6 pt-4">
-          <div className="bg-red-600 text-white p-3.5 rounded-xl flex items-center justify-between text-xs shadow-md">
-            <div className="flex items-center gap-2 font-bold">
+        {/* SOS Alert Bar */}
+        {(pool.sosTriggered || sosModalOpen) && (
+          <div className="bg-danger-solid text-accent-contrast p-4 rounded-card flex items-center justify-between gap-3 shadow-card">
+            <div className="flex items-center gap-2 text-sm font-bold">
               <ShieldAlert size={18} />
               <span>Emergency SOS active for this ride</span>
             </div>
             <button
+              type="button"
               onClick={() => setSosModalOpen(true)}
-              className="bg-white text-red-600 px-3 py-1 rounded-lg font-bold text-xs shadow-xs"
+              className="min-h-[44px] bg-surface text-danger-text px-4 rounded-btn font-bold text-xs shadow-card transition-all duration-150 cursor-pointer"
             >
               Details
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Main Grid Layout */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 w-full flex-1">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left Column: Route, Map & Co-Riders (7 cols) */}
+        {/* Inline Error State */}
+        {actionError && (
+          <div
+            role="alert"
+            className="bg-danger-bg border border-danger-border text-danger-text p-3.5 rounded-card text-xs font-medium flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{actionError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionError('')}
+              className="min-h-[44px] px-3 rounded-btn font-bold text-xs hover:bg-surface transition-all duration-150 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Main 2-Column Room Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Route, Map & Co-Riders */}
           <div className="lg:col-span-7 space-y-6">
-            {/* Route & Map Card */}
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-5 shadow-sm space-y-4">
+            <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs text-[#9aa1b2]">
+                  <div className="text-xs font-medium text-muted">
                     {pool.vehicleType === 'AUTO' ? '🛺 Shared Auto' : '🚕 Shared Cab'} (Max {pool.maxSeats})
                   </div>
-                  <h1 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                    {pool.hub.name} ➔ {pool.destination.name}
+                  <h1 className="text-lg sm:text-xl font-extrabold text-ink mt-0.5">
+                    {pool.hub.name} → {pool.destination.name}
                   </h1>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <a
                     href={`https://www.google.com/maps/dir/?api=1&origin=${pool.hub.lat},${pool.hub.lng}&destination=${pool.destination.lat},${pool.destination.lng}&travelmode=driving`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title="Open live directions in Google Maps"
-                    className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition shadow-sm cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-btn border border-line bg-surface hover:bg-nav-active-bg text-nav-active-text text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-150 whitespace-nowrap shrink-0"
                   >
                     <Navigation size={13} />
                     <span>Open in Google Maps</span>
@@ -395,15 +451,14 @@ export default function PoolWaitingRoomPage() {
                   </a>
 
                   {pool.womenOnly && (
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full border border-pink-500/30 bg-pink-950/30 text-pink-300 flex items-center gap-1">
+                    <span className="text-xs font-bold px-2.5 py-1.5 rounded-btn border border-women-border bg-women-bg text-women-text inline-flex items-center gap-1">
                       <Shield size={12} /> Women Only
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Map Preview */}
-              <div className="h-48 sm:h-56 w-full rounded-xl overflow-hidden border border-[#262b36]">
+              <div className="h-52 sm:h-60 w-full rounded-card overflow-hidden border border-line">
                 <MapView
                   hubs={[pool.hub]}
                   destinations={[pool.destination]}
@@ -414,13 +469,13 @@ export default function PoolWaitingRoomPage() {
             </div>
 
             {/* Co-Riders Manifest */}
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-[#262b36] pb-3">
-                <span className="text-xs font-bold text-white flex items-center gap-2">
-                  <Users size={15} className="text-emerald-400" />
-                  <span>Riders in this pool ({seatsOccupied}/{pool.maxSeats})</span>
+            <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
+              <div className="flex items-center justify-between border-b border-line pb-3">
+                <span className="text-sm font-extrabold text-ink flex items-center gap-2">
+                  <Users size={16} className="text-accent" />
+                  <span>Riders in this pool ({seatsOccupied} of {pool.maxSeats} seats filled)</span>
                 </span>
-                <span className="text-[11px] text-[#9aa1b2]">Live 3s sync</span>
+                <span className="text-xs text-muted">Live sync</span>
               </div>
 
               <div className="space-y-2.5">
@@ -432,70 +487,71 @@ export default function PoolWaitingRoomPage() {
                   return (
                     <div
                       key={member.id}
-                      className={`p-3.5 rounded-xl border flex items-center justify-between transition duration-150 ${
+                      className={`p-3.5 rounded-card border flex items-center justify-between transition-all duration-150 ${
                         isMe
-                          ? 'border-emerald-500/60 bg-[#12141a]'
-                          : 'border-[#262b36] bg-[#0f1115]'
+                          ? 'border-accent bg-nav-active-bg'
+                          : 'border-line bg-page'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
-                        <span className="text-2xl">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-2xl shrink-0">
                           {member.user.gender === 'FEMALE' ? '👩🏽' : '👨🏽'}
                         </span>
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-white">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-bold text-ink truncate">
                               {member.user.name}
                             </span>
                             {isMe && (
-                              <span className="text-[10px] bg-emerald-500 text-[#0f1115] font-bold px-1.5 py-0.2 rounded">
+                              <span className="text-[11px] bg-accent text-accent-contrast font-bold px-2 py-0.5 rounded">
                                 YOU
                               </span>
                             )}
                             {isLead && (
-                              <span className="text-[10px] text-emerald-400 border border-emerald-500/30 px-1.5 py-0.2 rounded flex items-center gap-0.5">
-                                <Crown size={10} /> Lead
+                              <span className="text-[11px] bg-surface border border-line text-nav-active-text font-bold px-2 py-0.5 rounded inline-flex items-center gap-1">
+                                <Crown size={11} /> Lead
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-[#9aa1b2] mt-0.5">
+                          <div className="text-xs text-muted mt-0.5">
                             {member.user.rollId}
                           </div>
                           {member.quickStatus && (
-                            <div className="text-[11px] text-emerald-400 mt-0.5 flex items-center gap-1">
-                              <MessageSquare size={11} />
+                            <div className="text-xs text-nav-active-text font-medium mt-1 flex items-center gap-1">
+                              <MessageSquare size={12} />
                               <span>&quot;{member.quickStatus}&quot;</span>
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="text-right">
+                      <div className="text-right shrink-0 space-y-1">
                         {member.shareAmt ? (
                           <div>
-                            <div className="text-xs font-bold text-white">
+                            <div className="text-sm font-extrabold text-ink">
                               ₹{member.shareAmt}
                             </div>
                             <span
-                              className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                              className={`text-[11px] font-bold px-2 py-0.5 rounded inline-block ${
                                 isPaid
-                                  ? 'bg-emerald-950/60 text-emerald-300'
-                                  : 'bg-[#262b36] text-[#9aa1b2]'
+                                  ? 'bg-success-bg text-success-text border border-success-border'
+                                  : 'bg-subtle text-muted'
                               }`}
                             >
                               {isPaid ? 'Paid' : 'Unpaid'}
                             </span>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-[#9aa1b2] font-medium">
+                          <span className="text-xs text-muted font-medium">
                             Joined
                           </span>
                         )}
 
                         {isRideLead && !isLead && (
                           <button
+                            type="button"
                             onClick={() => handleTransferLead(member.userId)}
-                            className="block text-[10px] text-emerald-400 hover:underline mt-1 font-semibold"
+                            className="block min-h-[44px] px-2 text-xs text-nav-active-text hover:underline font-bold cursor-pointer"
                           >
                             Make Lead
                           </button>
@@ -505,55 +561,55 @@ export default function PoolWaitingRoomPage() {
                   )
                 })}
 
-                {/* Empty Seats */}
                 {Array.from({ length: pool.seatsAvailable }).map((_, i) => (
                   <div
                     key={`empty-${i}`}
-                    className="p-3 rounded-xl border border-dashed border-[#262b36] text-xs text-[#646c80] flex items-center justify-between"
+                    className="p-3.5 rounded-card border border-dashed border-line-strong bg-page text-xs text-muted flex items-center justify-between"
                   >
-                    <span>Seat #{seatsOccupied + i + 1} Available</span>
-                    <span className="text-[11px]">Waiting...</span>
+                    <span>Seat #{seatsOccupied + i + 1} open</span>
+                    <span>Waiting for student...</span>
                   </div>
                 ))}
               </div>
 
-                {/* Simulate Student Button */}
-                {!isFull && (
-                  <button
-                    onClick={handleSimulateRider}
-                    disabled={simulating}
-                    className="w-full h-11 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-400 text-xs font-semibold flex items-center justify-center gap-2 transition duration-150 disabled:opacity-50"
-                  >
-                    {simulating ? (
-                      <>
-                        <Loader2 size={15} className="animate-spin text-emerald-400" />
-                        <span>Simulating rider...</span>
-                      </>
-                    ) : (
-                      <>
-                        <UserPlus size={15} />
-                        <span>Simulate Another Student (Solo Test)</span>
-                      </>
-                    )}
-                  </button>
-                )}
+              {!isFull && (
+                <button
+                  type="button"
+                  onClick={handleSimulateRider}
+                  disabled={simulating}
+                  className="w-full min-h-[44px] rounded-btn border border-dashed border-accent bg-nav-active-bg hover:bg-subtle text-nav-active-text text-xs font-bold flex items-center justify-center gap-2 transition-all duration-150 disabled:opacity-50 cursor-pointer"
+                >
+                  {simulating ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" />
+                      <span>Simulating rider...</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus size={15} />
+                      <span>Simulate another student (Solo test)</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
             {/* Quick Status Chips */}
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-5 shadow-sm space-y-3">
-              <span className="text-xs font-bold text-white block">
-                Broadcast quick status to co-riders
+            <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-3">
+              <span className="text-sm font-extrabold text-ink block">
+                Quick status for co-riders
               </span>
               <div className="flex flex-wrap gap-2">
                 {QUICK_STATUS_OPTIONS.map((opt) => (
                   <button
                     key={opt}
+                    type="button"
                     onClick={() => handleSendQuickStatus(opt)}
                     disabled={sendingStatus}
-                    className={`text-xs px-3 py-2 rounded-xl border transition duration-150 ${
+                    className={`min-h-[44px] text-xs px-3.5 rounded-btn border transition-all duration-150 cursor-pointer ${
                       myStatus === opt
-                        ? 'border-emerald-500 bg-emerald-500 text-[#0f1115] font-bold'
-                        : 'border-[#262b36] bg-[#0f1115] text-[#9aa1b2] hover:border-[#363d4d] hover:text-white'
+                        ? 'border-accent bg-accent text-accent-contrast font-bold'
+                        : 'border-line bg-page text-ink hover:bg-subtle font-medium'
                     }`}
                   >
                     {opt}
@@ -563,46 +619,47 @@ export default function PoolWaitingRoomPage() {
             </div>
           </div>
 
-          {/* Right Column: UPI Split & Safety (5 cols) */}
+          {/* Right Column: UPI Split & Safety */}
           <div className="lg:col-span-5 space-y-6">
-            {/* Fare Split Card */}
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-[#262b36] pb-3">
-                <span className="text-xs font-bold text-white flex items-center gap-2">
-                  <DollarSign size={15} className="text-emerald-400" />
-                  <span>Fare Split & UPI</span>
+            {/* Fare Split & UPI QR Card */}
+            <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
+              <div className="flex items-center justify-between border-b border-line pb-3">
+                <span className="text-sm font-extrabold text-ink flex items-center gap-2">
+                  <DollarSign size={16} className="text-accent" />
+                  <span>Fare split &amp; UPI</span>
                 </span>
                 {isRideLead && (
-                  <span className="text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded">
+                  <span className="text-[11px] text-nav-active-text font-bold bg-nav-active-bg px-2.5 py-1 rounded-btn">
                     You are Lead
                   </span>
                 )}
               </div>
 
-              {/* Ride Lead Input */}
               {isRideLead && (
-                <div className="p-3.5 rounded-xl border border-[#262b36] bg-[#0f1115] space-y-3">
-                  <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-4 rounded-card border border-line bg-page space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-semibold text-[#9aa1b2] mb-1">
-                        Driver Fare (₹)
+                      <label htmlFor="driver-fare" className="block text-xs font-bold text-ink mb-1">
+                        Driver fare (₹)
                       </label>
                       <input
+                        id="driver-fare"
                         type="number"
                         value={fareInput}
                         onChange={(e) => setFareInput(e.target.value)}
                         placeholder="e.g. 90"
-                        className="w-full text-xs font-bold px-3 py-2 rounded-lg border border-[#262b36] bg-[#171a21] text-white focus:border-emerald-500 outline-none"
+                        className="w-full min-h-[44px] text-sm font-bold px-3 rounded-btn border border-line bg-surface text-ink"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-[#9aa1b2] mb-1">
-                        Split Rule
+                      <label htmlFor="split-rule" className="block text-xs font-bold text-ink mb-1">
+                        Split rule
                       </label>
                       <select
+                        id="split-rule"
                         value={splitMode}
                         onChange={(e) => setSplitMode(e.target.value as 'EQUAL' | 'PROPORTIONAL')}
-                        className="w-full text-xs font-semibold px-2.5 py-2 rounded-lg border border-[#262b36] bg-[#171a21] text-white focus:border-emerald-500 outline-none"
+                        className="w-full min-h-[44px] text-xs font-bold px-2.5 rounded-btn border border-line bg-surface text-ink"
                       >
                         <option value="EQUAL">Equal</option>
                         <option value="PROPORTIONAL">By Distance</option>
@@ -611,33 +668,37 @@ export default function PoolWaitingRoomPage() {
                   </div>
 
                   <button
+                    type="button"
                     onClick={handleCalculateFare}
                     disabled={settling}
-                    className="w-full h-10 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0f1115] font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                    className="w-full min-h-[44px] rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm flex items-center justify-center gap-1.5 transition-all duration-150 disabled:opacity-50 cursor-pointer"
                   >
                     {settling ? (
-                      <Loader2 size={14} className="animate-spin text-[#0f1115]" />
+                      <Loader2 size={15} className="animate-spin" />
                     ) : (
                       <>
-                        <Check size={14} />
-                        <span>Calculate UPI Shares</span>
+                        <Check size={15} />
+                        <span>Calculate UPI shares</span>
                       </>
                     )}
                   </button>
                 </div>
               )}
 
-              {/* Share Breakdown & QR Codes */}
               {pool.totalFare ? (
                 <div className="space-y-3 pt-1">
-                  <div className="text-xs text-[#9aa1b2] flex items-center justify-between p-2.5 rounded-xl bg-[#0f1115]">
-                    <span>Total: ₹{pool.totalFare}</span>
-                    <span>Lead UPI: {leadUpi}</span>
+                  <div className="text-xs text-muted flex items-center justify-between p-3 rounded-btn bg-page border border-line font-medium">
+                    <span>Total: <strong className="text-ink">₹{pool.totalFare}</strong></span>
+                    <span>Lead UPI: <strong className="text-ink">{leadUpi}</strong></span>
                   </div>
 
                   <div className="space-y-2.5">
                     {pool.members.map((member) => {
-                      const share = member.shareAmt || (pool.totalFare ? Math.round((pool.totalFare / pool.members.length) * 100) / 100 : 0)
+                      const share =
+                        member.shareAmt ||
+                        (pool.totalFare
+                          ? Math.round((pool.totalFare / pool.members.length) * 100) / 100
+                          : 0)
                       const isLead = member.userId === pool.leadId
                       const isPaid = member.status === 'PAID'
                       const isCurrentRider = member.userId === currentUser?.id
@@ -647,28 +708,33 @@ export default function PoolWaitingRoomPage() {
                       return (
                         <div
                           key={`split-${member.id}`}
-                          className="p-3.5 rounded-xl border border-[#262b36] bg-[#0f1115] space-y-2"
+                          className="p-3.5 rounded-card border border-line bg-page space-y-3"
                         >
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <div>
-                              <div className="text-xs font-bold text-white">
-                                {member.user.name} {isLead && <span className="text-emerald-400 font-normal">(Receives)</span>}
+                              <div className="text-xs font-bold text-ink">
+                                {member.user.name}{' '}
+                                {isLead && (
+                                  <span className="text-nav-active-text font-medium">(Receives)</span>
+                                )}
                               </div>
-                              <div className="text-sm font-bold text-emerald-400">
+                              <div className="text-base font-extrabold text-ink">
                                 ₹{share.toFixed(2)}
                               </div>
                             </div>
 
                             <div className="flex items-center gap-2">
                               {isPaid ? (
-                                <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
+                                <span className="text-xs text-success-text bg-success-bg border border-success-border px-2.5 py-1 rounded-btn font-bold flex items-center gap-1">
                                   <CheckCircle2 size={13} /> Paid
                                 </span>
                               ) : (
-                                isRideLead && !isLead && (
+                                isRideLead &&
+                                !isLead && (
                                   <button
+                                    type="button"
                                     onClick={() => handleMarkPaid(member.userId)}
-                                    className="text-[10px] bg-emerald-500 hover:bg-emerald-400 text-[#0f1115] font-bold px-2.5 py-1.5 rounded-lg transition"
+                                    className="min-h-[44px] bg-accent hover:bg-accent-hover text-accent-contrast text-xs font-bold px-3 rounded-btn transition-all duration-150 cursor-pointer"
                                   >
                                     Mark Paid
                                   </button>
@@ -677,40 +743,43 @@ export default function PoolWaitingRoomPage() {
 
                               {!isLead && (
                                 <button
+                                  type="button"
                                   onClick={() =>
-                                    setSelectedRiderForQr(selectedRiderForQr === member.id ? null : member.id)
+                                    setSelectedRiderForQr(
+                                      selectedRiderForQr === member.id ? null : member.id
+                                    )
                                   }
-                                  className="text-[10px] border border-[#262b36] bg-[#171a21] hover:bg-[#202530] text-white px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition"
+                                  className="min-h-[44px] border border-line bg-surface hover:bg-subtle text-ink text-xs font-bold px-3 rounded-btn flex items-center gap-1.5 transition-all duration-150 cursor-pointer"
                                 >
-                                  <QrCode size={13} />
-                                  <span>{selectedRiderForQr === member.id ? 'Hide' : 'QR Code'}</span>
+                                  <QrCode size={14} />
+                                  <span>{selectedRiderForQr === member.id ? 'Hide' : 'QR'}</span>
                                 </button>
                               )}
                             </div>
                           </div>
 
-                          {/* Dynamic Scannable QR Code */}
                           {!isLead && (selectedRiderForQr === member.id || isCurrentRider) && (
-                            <div className="pt-2 border-t border-[#262b36] flex flex-col items-center gap-2.5">
+                            <div className="pt-3 border-t border-line flex flex-col items-center gap-2.5">
                               <UpiQrCode value={upiDeepLink} size={120} />
-                              <span className="text-[10px] text-[#9aa1b2]">
+                              <span className="text-xs text-muted text-center">
                                 Scan via GPay, PhonePe, Paytm, or BHIM
                               </span>
 
                               <div className="w-full flex gap-2">
                                 <a
                                   href={upiDeepLink}
-                                  className="flex-1 h-9 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0f1115] font-bold text-xs flex items-center justify-center transition"
+                                  className="flex-1 min-h-[44px] rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-xs flex items-center justify-center transition-all duration-150"
                                 >
                                   Open UPI App
                                 </a>
                                 <button
+                                  type="button"
                                   onClick={() => {
                                     navigator.clipboard.writeText(upiDeepLink)
                                     setCopyFeedback('UPI link copied!')
                                     setTimeout(() => setCopyFeedback(null), 2000)
                                   }}
-                                  className="px-3 h-9 rounded-lg border border-[#262b36] bg-[#171a21] text-white text-xs font-semibold flex items-center gap-1 hover:bg-[#202530] transition"
+                                  className="min-h-[44px] px-3.5 rounded-btn border border-line bg-surface text-ink text-xs font-bold flex items-center gap-1.5 hover:bg-subtle transition-all duration-150 cursor-pointer"
                                 >
                                   <Copy size={13} />
                                   <span>Copy</span>
@@ -724,90 +793,99 @@ export default function PoolWaitingRoomPage() {
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-[#9aa1b2] p-3 text-center">
+                <p className="text-xs text-muted p-4 text-center bg-page rounded-card border border-line">
                   {isRideLead
-                    ? 'Enter the auto fare above to compute student shares.'
+                    ? 'Enter the driver fare above to compute student shares.'
                     : 'Waiting for Ride Lead to enter driver fare...'}
                 </p>
               )}
             </div>
 
-            {/* Safety Bar Card */}
-            <div className="rounded-2xl border border-[#262b36] bg-[#171a21] p-5 shadow-sm space-y-3.5">
-              <span className="text-xs font-bold text-white flex items-center gap-2">
-                <Shield size={15} className="text-red-400" />
-                <span>Ride Safety</span>
+            {/* Ride Safety Card */}
+            <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
+              <span className="text-sm font-extrabold text-ink flex items-center gap-2">
+                <Shield size={16} className="text-danger-text" />
+                <span>Ride safety</span>
               </span>
 
-              {/* Plate Logger */}
               <div>
-                <label className="block text-[11px] font-semibold text-[#9aa1b2] mb-1">
-                  Auto Registration Number
+                <label htmlFor="plate-number" className="block text-xs font-bold text-ink mb-1.5">
+                  Auto registration number
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="plate-number"
                     type="text"
                     value={plateInput}
                     onChange={(e) => setPlateInput(e.target.value.toUpperCase())}
-                    placeholder="DL 1R AB 4589"
-                    className="flex-1 text-xs font-bold px-3 py-2 rounded-lg border border-[#262b36] bg-[#0f1115] text-white focus:border-emerald-500 outline-none uppercase"
+                    placeholder="KA 05 AB 1234"
+                    className="flex-1 min-h-[44px] text-xs font-bold px-3 rounded-btn border border-line bg-page text-ink uppercase"
                   />
                   <button
+                    type="button"
                     onClick={handleSavePlate}
                     disabled={savingPlate || !plateInput.trim()}
-                    className="h-9 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0f1115] font-bold text-xs transition disabled:opacity-50"
+                    className="min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-xs transition-all duration-150 disabled:opacity-50 cursor-pointer"
                   >
                     {savingPlate ? 'Saving...' : 'Save'}
                   </button>
                 </div>
               </div>
 
-              {/* Action Buttons */}
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <button
+                  type="button"
                   onClick={handleCopyTripShare}
-                  className="h-10 rounded-lg border border-[#262b36] bg-[#0f1115] hover:bg-[#171a21] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                  className="min-h-[44px] rounded-btn border border-line bg-surface hover:bg-subtle text-ink text-xs font-bold flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer"
                 >
-                  <Share2 size={13} className="text-emerald-400" />
-                  <span>Share Trip</span>
+                  <Share2 size={14} className="text-accent" />
+                  <span>Share trip</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleTriggerSOS}
-                  className="h-10 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-xs"
+                  className="min-h-[44px] rounded-btn bg-danger-solid hover:bg-danger-solid-hover text-accent-contrast text-xs font-bold flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer"
                 >
-                  <ShieldAlert size={14} />
+                  <ShieldAlert size={15} />
                   <span>1-Tap SOS</span>
                 </button>
               </div>
 
               {copyFeedback && (
-                <div className="p-2.5 bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 rounded-lg text-xs text-center font-medium">
+                <div
+                  role="status"
+                  className="p-2.5 bg-success-bg border border-success-border text-success-text rounded-btn text-xs text-center font-bold"
+                >
                   {copyFeedback}
                 </div>
               )}
             </div>
           </div>
         </div>
-      </main>
+      </div>
 
       {/* SOS MODAL */}
       {sosModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#171a21] rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl border border-red-500/60">
-            <div className="flex items-center gap-2 text-red-400 font-bold text-base">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-ink/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-surface rounded-card max-w-sm w-full p-6 space-y-4 shadow-card border border-danger-border">
+            <div className="flex items-center gap-2 text-danger-text font-extrabold text-base">
               <ShieldAlert size={20} />
               <span>Emergency SOS Protocol</span>
             </div>
 
-            <p className="text-xs text-[#9aa1b2] leading-relaxed">
-              Ride details flagged. Connect with police or your emergency contact:
+            <p className="text-xs text-muted leading-relaxed">
+              Ride details flagged. Connect immediately with emergency services or your registered contact:
             </p>
 
             <div className="space-y-2.5">
               <a
                 href="tel:112"
-                className="w-full h-11 bg-red-600 hover:bg-red-500 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition shadow-sm"
+                className="w-full min-h-[44px] bg-danger-solid hover:bg-danger-solid-hover text-accent-contrast rounded-btn font-bold text-xs flex items-center justify-center gap-2 transition-all duration-150"
               >
                 <PhoneCall size={15} />
                 <span>Call Emergency 112</span>
@@ -816,23 +894,24 @@ export default function PoolWaitingRoomPage() {
               {currentUser?.emergencyContact && (
                 <a
                   href={`tel:${currentUser.emergencyContact}`}
-                  className="w-full h-11 border border-[#262b36] bg-[#0f1115] text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-[#202530] transition"
+                  className="w-full min-h-[44px] border border-line bg-surface text-ink rounded-btn font-bold text-xs flex items-center justify-center gap-2 hover:bg-subtle transition-all duration-150"
                 >
-                  <PhoneCall size={15} className="text-emerald-400" />
+                  <PhoneCall size={15} className="text-accent" />
                   <span>Call Emergency Contact</span>
                 </a>
               )}
             </div>
 
             <button
+              type="button"
               onClick={() => setSosModalOpen(false)}
-              className="w-full h-9 text-xs text-[#9aa1b2] font-semibold text-center hover:text-white"
+              className="w-full min-h-[44px] rounded-btn border border-line bg-page hover:bg-subtle text-xs text-ink font-bold text-center transition-all duration-150 cursor-pointer"
             >
               Dismiss Window
             </button>
           </div>
         </div>
       )}
-    </div>
+    </AppShell>
   )
 }

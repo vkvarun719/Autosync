@@ -2,15 +2,14 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { Loader2, MapPin, Navigation } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import type { LocationPoint } from '@/lib/locations'
 
-// Dynamically import Leaflet MapView as standard fallback
 const LeafletMapView = dynamic(() => import('@/components/MapView'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-full min-h-[320px] bg-[#12141a] rounded-2xl flex flex-col items-center justify-center text-[#9aa1b2] text-xs gap-2 border border-[#262b36]">
-      <Loader2 size={22} className="animate-spin text-emerald-400" />
+    <div className="w-full h-full min-h-[320px] bg-subtle rounded-card flex flex-col items-center justify-center text-muted text-xs gap-2 border border-line">
+      <Loader2 size={22} className="animate-spin text-accent" />
       <span>Loading route map...</span>
     </div>
   ),
@@ -35,15 +34,12 @@ export default function GoogleRouteMap({
   pickup,
   destination,
   routeGeometry,
-  distanceKm,
-  durationMin
 }: GoogleRouteMapProps) {
   const mapRef = useRef<HTMLDivElement>(null)
   const browserKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY?.trim()
   const [googleLoaded, setGoogleLoaded] = useState(false)
   const [googleLoadError, setGoogleLoadError] = useState(false)
 
-  // Load Google Maps JavaScript API if browser key is supplied
   useEffect(() => {
     if (!browserKey) return
 
@@ -71,11 +67,15 @@ export default function GoogleRouteMap({
     document.head.appendChild(script)
   }, [browserKey])
 
-  // Render Google Map with Directions Service when available
   useEffect(() => {
     if (!googleLoaded || googleLoadError || !mapRef.current || !window.google?.maps) return
 
     try {
+      const styles = getComputedStyle(document.documentElement)
+      const accentColor = styles.getPropertyValue('--accent').trim()
+      const inkColor = styles.getPropertyValue('--text-primary').trim()
+      const surfaceColor = styles.getPropertyValue('--bg-surface').trim()
+
       const center = pickup
         ? { lat: (pickup.lat + destination.lat) / 2, lng: (pickup.lng + destination.lng) / 2 }
         : { lat: destination.lat, lng: destination.lng }
@@ -87,34 +87,8 @@ export default function GoogleRouteMap({
         zoomControl: true,
         streetViewControl: false,
         mapTypeControl: false,
-        styles: [
-          { elementType: 'geometry', stylers: [{ color: '#171a21' }] },
-          { elementType: 'labels.text.stroke', stylers: [{ color: '#0f1115' }] },
-          { elementType: 'labels.text.fill', stylers: [{ color: '#9aa1b2' }] },
-          {
-            featureType: 'road',
-            elementType: 'geometry',
-            stylers: [{ color: '#262b36' }]
-          },
-          {
-            featureType: 'road',
-            elementType: 'geometry.stroke',
-            stylers: [{ color: '#1e232d' }]
-          },
-          {
-            featureType: 'road.highway',
-            elementType: 'geometry',
-            stylers: [{ color: '#10b981' }]
-          },
-          {
-            featureType: 'water',
-            elementType: 'geometry',
-            stylers: [{ color: '#0b0d11' }]
-          }
-        ]
       })
 
-      // Destination Marker (RVITM)
       new window.google.maps.Marker({
         position: { lat: destination.lat, lng: destination.lng },
         map,
@@ -122,15 +96,14 @@ export default function GoogleRouteMap({
         icon: {
           path: window.google.maps.SymbolPath.CIRCLE,
           scale: 9,
-          fillColor: '#10b981',
+          fillColor: inkColor,
           fillOpacity: 1,
-          strokeColor: '#ffffff',
+          strokeColor: surfaceColor,
           strokeWeight: 2
         }
       })
 
       if (pickup) {
-        // Pickup Marker
         new window.google.maps.Marker({
           position: { lat: pickup.lat, lng: pickup.lng },
           map,
@@ -138,21 +111,20 @@ export default function GoogleRouteMap({
           icon: {
             path: window.google.maps.SymbolPath.CIRCLE,
             scale: 8,
-            fillColor: '#38bdf8',
+            fillColor: accentColor,
             fillOpacity: 1,
-            strokeColor: '#ffffff',
+            strokeColor: surfaceColor,
             strokeWeight: 2
           }
         })
 
-        // Route with DirectionsService
         const directionsService = new window.google.maps.DirectionsService()
         const directionsRenderer = new window.google.maps.DirectionsRenderer({
           map,
           suppressMarkers: true,
           polylineOptions: {
-            strokeColor: '#10b981',
-            strokeOpacity: 0.85,
+            strokeColor: accentColor,
+            strokeOpacity: 0.9,
             strokeWeight: 4
           }
         })
@@ -176,7 +148,6 @@ export default function GoogleRouteMap({
     }
   }, [googleLoaded, googleLoadError, pickup, destination])
 
-  // Fallback to Leaflet if no browser key is set or failed to load
   if (!browserKey || googleLoadError) {
     const leafletHubs = pickup
       ? [
@@ -211,21 +182,16 @@ export default function GoogleRouteMap({
           selectedDest={leafletDests[0] as any}
           routeCoords={routeGeometry}
         />
-        {!browserKey && (
-          <div className="absolute bottom-2.5 right-2.5 z-[1000] px-2.5 py-1 rounded-md bg-[#0f1115]/90 border border-[#262b36] text-[10px] text-[#9aa1b2]">
-            OpenStreetMap Engine • Set <code className="text-emerald-400">NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY</code> for Google Maps JS
-          </div>
-        )}
       </div>
     )
   }
 
   return (
-    <div className="w-full h-full relative rounded-2xl overflow-hidden border border-[#262b36]">
+    <div className="w-full h-full relative rounded-card overflow-hidden border border-line">
       <div ref={mapRef} className="w-full h-full min-h-[360px]" />
-      <div className="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-md bg-[#0f1115]/85 border border-[#262b36] text-[10px] font-semibold text-emerald-400 flex items-center gap-1.5 shadow-sm">
-        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-        <span>Google Maps JS API</span>
+      <div className="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-btn bg-surface border border-line text-[11px] font-bold text-nav-active-text flex items-center gap-1.5 shadow-card">
+        <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+        <span>Google Maps</span>
       </div>
     </div>
   )

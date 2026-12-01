@@ -10,7 +10,7 @@ interface UpiQrCodeProps {
 
 export default function UpiQrCode({ value, size = 130 }: UpiQrCodeProps) {
   return (
-    <div className="p-2.5 bg-white rounded-xl border border-slate-200 inline-block shadow-xs">
+    <div className="p-2.5 bg-surface rounded-card border border-line inline-block shadow-card">
       <QRCodeSVG
         value={value}
         size={size}
