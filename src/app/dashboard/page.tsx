@@ -25,6 +25,7 @@ import {
 import AppShell, { type NavTab } from '@/components/AppShell'
 import { PICKUP_LOCATIONS, DESTINATION_RVITM, LocationPoint } from '@/lib/locations'
 import { haversineDistance } from '@/lib/haversine'
+import { broadcastPoolsUpdated, subscribeLiveSync } from '@/lib/sync'
 import GoogleRouteMap from '@/components/GoogleRouteMap'
 import type { User, Pool } from '@/types'
 
@@ -182,11 +183,14 @@ function DashboardContent() {
     fetchDistance(selectedLocation)
   }, [fetchDistance, selectedLocation])
 
-  // Fetch active rides identically
+  // Fetch active rides with strict no-store cache busting
   const fetchPools = useCallback(async () => {
     try {
       setPoolsError(null)
-      const res = await fetch('/api/pools')
+      const res = await fetch(`/api/pools?_t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+      })
       const data = await res.json()
       if (!res.ok) {
         throw new Error(data.error || 'Could not load active rides')
@@ -205,9 +209,14 @@ function DashboardContent() {
 
   useEffect(() => {
     fetchPools()
-    const interval = setInterval(fetchPools, 6000)
-    return () => clearInterval(interval)
+    return subscribeLiveSync(fetchPools, 2500)
   }, [fetchPools])
+
+  useEffect(() => {
+    if (activeTab === 'find' || activeTab === 'my-rides' || activeTab === 'payments') {
+      fetchPools()
+    }
+  }, [activeTab, fetchPools])
 
   const handleSelectLocation = (loc: LocationPoint) => {
     if (selectedLocation.id === loc.id && distanceData) return
@@ -263,6 +272,9 @@ function DashboardContent() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to match or create ride')
 
+      broadcastPoolsUpdated()
+      await fetchPools()
+
       if (data.pool?.id) {
         router.push(`/pool/${data.pool.id}`)
       }
@@ -300,6 +312,8 @@ function DashboardContent() {
         }
         throw new Error(data.error || 'Could not join ride')
       }
+      broadcastPoolsUpdated()
+      await fetchPools()
       router.push(`/pool/${pool.id}`)
     } catch (err: unknown) {
       setAlertMsg({
@@ -355,6 +369,11 @@ function DashboardContent() {
             </div>
 
             <div className="flex items-center gap-2.5 self-start sm:self-center">
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-success-bg border border-success-border text-success-text text-xs font-bold">
+                <span className="w-2 h-2 rounded-full bg-success-text animate-pulse" />
+                <span>Live sync</span>
+              </span>
+
               <button
                 type="button"
                 onClick={() => {
@@ -446,22 +465,53 @@ function DashboardContent() {
               <div className="w-12 h-12 rounded-card bg-nav-active-bg text-accent mx-auto flex items-center justify-center">
                 <Users size={22} />
               </div>
-              <div className="space-y-1">
-                <h2 className="text-base font-extrabold text-ink">
-                  No rides yet, post the first one
-                </h2>
-                <p className="text-sm text-muted max-w-md mx-auto">
-                  Start a shared auto or cab from any of the 6 RVITM pickup hubs and split the fare cleanly via UPI.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('post')}
-                className="min-h-[44px] px-5 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm inline-flex items-center gap-2 shadow-card transition-all duration-150 cursor-pointer"
-              >
-                <Plus size={16} />
-                <span>Post a ride</span>
-              </button>
+              {hubFilter !== 'ALL' && activePools.length > 0 ? (
+                <>
+                  <div className="space-y-1">
+                    <h2 className="text-base font-extrabold text-ink">
+                      No active rides at {hubFilter}
+                    </h2>
+                    <p className="text-sm text-muted max-w-md mx-auto">
+                      {activePools.length} {activePools.length === 1 ? 'ride is' : 'rides are'} open at other RVITM stops right now.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setHubFilter('ALL')}
+                      className="min-h-[44px] px-5 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm transition-all duration-150 cursor-pointer"
+                    >
+                      Show all stops ({activePools.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('post')}
+                      className="min-h-[44px] px-5 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm inline-flex items-center gap-2 shadow-card transition-all duration-150 cursor-pointer"
+                    >
+                      <span>+ Post a ride</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="space-y-1">
+                    <h2 className="text-base font-extrabold text-ink">
+                      No rides yet, post the first one
+                    </h2>
+                    <p className="text-sm text-muted max-w-md mx-auto">
+                      Start a shared auto or cab from any of the 6 RVITM pickup hubs and split the fare cleanly via UPI.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('post')}
+                    className="min-h-[44px] px-5 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm inline-flex items-center gap-2 shadow-card transition-all duration-150 cursor-pointer"
+                  >
+                    <Plus size={16} />
+                    <span>Post a ride</span>
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

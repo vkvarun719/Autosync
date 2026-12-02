@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isWithinRadius, haversineDistance } from '@/lib/haversine'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
+import { emitPoolEvent } from '@/lib/pool-events'
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
+export const runtime = 'nodejs'
 
 /**
  * Geospatial Clustering & Priority Queue Matching Engine
@@ -142,6 +147,10 @@ export async function POST(req: NextRequest) {
         })
       })
 
+      if (updatedPool) {
+        emitPoolEvent({ type: 'pool-joined', poolId: updatedPool.id, timestamp: Date.now() })
+      }
+
       return NextResponse.json({
         matched: true,
         isNew: false,
@@ -186,6 +195,10 @@ export async function POST(req: NextRequest) {
         }
       })
     })
+
+    if (newPool) {
+      emitPoolEvent({ type: 'pool-created', poolId: newPool.id, timestamp: Date.now() })
+    }
 
     return NextResponse.json({
       matched: true,

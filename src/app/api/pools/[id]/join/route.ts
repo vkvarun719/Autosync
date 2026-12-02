@@ -1,5 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { emitPoolEvent } from '@/lib/pool-events'
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
+export const runtime = 'nodejs'
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  'Pragma': 'no-cache',
+  'Expires': '0',
+}
 
 export async function POST(
   req: NextRequest,
@@ -58,7 +69,11 @@ export async function POST(
       })
     })
 
-    return NextResponse.json({ pool: result })
+    if (result) {
+      emitPoolEvent({ type: 'pool-joined', poolId: result.id, timestamp: Date.now() })
+    }
+
+    return NextResponse.json({ pool: result }, { headers: NO_CACHE_HEADERS })
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Server error'
     return NextResponse.json({ error: msg }, { status: 400 })

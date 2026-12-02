@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import {
@@ -26,6 +26,7 @@ import {
   AlertCircle
 } from 'lucide-react'
 import AppShell, { type NavTab } from '@/components/AppShell'
+import { broadcastPoolsUpdated, subscribeLiveSync } from '@/lib/sync'
 import type { Pool, User } from '@/types'
 
 const MapView = dynamic(() => import('@/components/MapView'), {
@@ -74,8 +75,6 @@ export default function PoolWaitingRoomPage() {
   const [savingPlate, setSavingPlate] = useState(false)
   const [sosModalOpen, setSosModalOpen] = useState(false)
 
-  const pollTimerRef = useRef<NodeJS.Timeout | null>(null)
-
   useEffect(() => {
     const userStr = localStorage.getItem('autosync_user')
     if (!userStr) {
@@ -92,16 +91,19 @@ export default function PoolWaitingRoomPage() {
   const fetchPoolData = useCallback(async () => {
     if (!poolId) return
     try {
-      const res = await fetch(`/api/pools/${poolId}`)
+      const res = await fetch(`/api/pools/${poolId}?_t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+      })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to fetch ride')
       setPool(data.pool)
       setErrorMsg('')
       if (data.pool?.vehicleNumber) {
-        setPlateInput(data.pool.vehicleNumber)
+        setPlateInput((prev) => prev || data.pool.vehicleNumber)
       }
       if (data.pool?.totalFare) {
-        setFareInput(String(data.pool.totalFare))
+        setFareInput((prev) => prev || String(data.pool.totalFare))
       }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Error syncing ride')
@@ -112,11 +114,8 @@ export default function PoolWaitingRoomPage() {
 
   useEffect(() => {
     fetchPoolData()
-    pollTimerRef.current = setInterval(fetchPoolData, 3000)
-    return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current)
-    }
-  }, [fetchPoolData])
+    return subscribeLiveSync(fetchPoolData, 2500, poolId)
+  }, [fetchPoolData, poolId])
 
   const [timeLeft, setTimeLeft] = useState<string>('10:00')
   useEffect(() => {
@@ -163,6 +162,7 @@ export default function PoolWaitingRoomPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to simulate student')
+      broadcastPoolsUpdated()
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Simulation failed')
@@ -183,6 +183,7 @@ export default function PoolWaitingRoomPage() {
       })
       if (!res.ok) throw new Error('Status update failed')
       setMyStatus(status)
+      broadcastPoolsUpdated()
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Could not update status')
@@ -202,6 +203,7 @@ export default function PoolWaitingRoomPage() {
         body: JSON.stringify({ vehicleNumber: plateInput.trim() }),
       })
       if (!res.ok) throw new Error('Failed to update plate')
+      broadcastPoolsUpdated()
       await fetchPoolData()
       setCopyFeedback('Auto registration number saved!')
       setTimeout(() => setCopyFeedback(null), 2500)
@@ -232,6 +234,7 @@ export default function PoolWaitingRoomPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to calculate split')
+      broadcastPoolsUpdated()
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Calculation failed')
@@ -249,6 +252,7 @@ export default function PoolWaitingRoomPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: targetUserId }),
       })
+      broadcastPoolsUpdated()
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Could not mark paid')
@@ -264,6 +268,7 @@ export default function PoolWaitingRoomPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId: newLeadId }),
       })
+      broadcastPoolsUpdated()
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Could not transfer lead')
@@ -279,6 +284,7 @@ export default function PoolWaitingRoomPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sosTriggered: true }),
       })
+      broadcastPoolsUpdated()
       await fetchPoolData()
     } catch (err) {
       console.error(err)
@@ -600,21 +606,27 @@ export default function PoolWaitingRoomPage() {
                 Quick status for co-riders
               </span>
               <div className="flex flex-wrap gap-2">
-                {QUICK_STATUS_OPTIONS.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => handleSendQuickStatus(opt)}
-                    disabled={sendingStatus}
-                    className={`min-h-[44px] text-xs px-3.5 rounded-btn border transition-all duration-150 cursor-pointer ${
-                      myStatus === opt
-                        ? 'border-accent bg-accent text-accent-contrast font-bold'
-                        : 'border-line bg-page text-ink hover:bg-subtle font-medium'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                ))}
+                {QUICK_STATUS_OPTIONS.map((opt) => {
+                  const activeStatus =
+                    myStatus ||
+                    pool.members.find((m) => m.userId === currentUser?.id)?.quickStatus ||
+                    ''
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => handleSendQuickStatus(opt)}
+                      disabled={sendingStatus}
+                      className={`min-h-[44px] text-xs px-3.5 rounded-btn border transition-all duration-150 cursor-pointer ${
+                        activeStatus === opt
+                          ? 'border-accent bg-accent text-accent-contrast font-bold'
+                          : 'border-line bg-page text-ink hover:bg-subtle font-medium'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  )
+                })}
               </div>
             </div>
           </div>

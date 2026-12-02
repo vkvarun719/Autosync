@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { emitPoolEvent } from '@/lib/pool-events'
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
+export const runtime = 'nodejs'
 
 const SIM_NAMES = [
   'Kiran Patel',
@@ -88,6 +93,8 @@ export async function POST(
         },
       })
     })
+
+    emitPoolEvent({ type: 'pool-joined', poolId: id, timestamp: Date.now() })
 
     return NextResponse.json({ pool: result, simulatedUser: simUser })
   } catch (error: unknown) {

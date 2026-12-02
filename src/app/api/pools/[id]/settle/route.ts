@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { haversineDistance } from '@/lib/haversine'
+import { emitPoolEvent } from '@/lib/pool-events'
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
+export const runtime = 'nodejs'
 
 export async function POST(
   req: NextRequest,
@@ -98,6 +103,8 @@ export async function POST(
         },
       },
     })
+
+    emitPoolEvent({ type: 'fare-settled', poolId: id, timestamp: Date.now() })
 
     return NextResponse.json({ pool: updatedPool, shares })
   } catch (error) {

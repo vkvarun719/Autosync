@@ -1,5 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { emitPoolEvent } from '@/lib/pool-events'
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
+export const runtime = 'nodejs'
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  'Pragma': 'no-cache',
+  'Expires': '0',
+}
 
 export async function GET(
   _req: NextRequest,
@@ -39,8 +50,8 @@ export async function GET(
         },
       },
     })
-    if (!pool) return NextResponse.json({ error: 'Pool not found' }, { status: 404 })
-    return NextResponse.json({ pool })
+    if (!pool) return NextResponse.json({ error: 'Pool not found' }, { status: 404, headers: NO_CACHE_HEADERS })
+    return NextResponse.json({ pool }, { headers: NO_CACHE_HEADERS })
   } catch (error) {
     console.error(error)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })
@@ -94,7 +105,8 @@ export async function PATCH(
         },
       },
     })
-    return NextResponse.json({ pool })
+    emitPoolEvent({ type: 'pool-updated', poolId: pool.id, timestamp: Date.now() })
+    return NextResponse.json({ pool }, { headers: NO_CACHE_HEADERS })
   } catch (error) {
     console.error(error)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })

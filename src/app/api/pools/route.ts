@@ -1,6 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
+import { emitPoolEvent } from '@/lib/pool-events'
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
+export const runtime = 'nodejs'
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  'Pragma': 'no-cache',
+  'Expires': '0',
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -23,7 +34,7 @@ export async function GET(req: NextRequest) {
     include: {
       hub: true,
       destination: true,
-      lead: { select: { id: true, name: true, email: true, gender: true } },
+      lead: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } },
       members: {
         include: {
           user: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } }
@@ -33,7 +44,7 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: 'asc' }
   })
 
-  return NextResponse.json({ pools })
+  return NextResponse.json({ pools }, { headers: NO_CACHE_HEADERS })
 }
 
 export async function POST(req: NextRequest) {
@@ -70,7 +81,7 @@ export async function POST(req: NextRequest) {
       },
       include: {
         hub: true, destination: true,
-        lead: { select: { id: true, name: true, email: true, gender: true } },
+        lead: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } },
         members: { include: { user: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } } } }
       },
       orderBy: { createdAt: 'asc' }
@@ -79,7 +90,7 @@ export async function POST(req: NextRequest) {
     if (existing && existing.seatsAvailable > 0) {
       // Check if user already in this pool
       const alreadyIn = existing.members.find(m => m.userId === userId)
-      if (alreadyIn) return NextResponse.json({ pool: existing, joined: false, message: 'Already in this pool' })
+      if (alreadyIn) return NextResponse.json({ pool: existing, joined: false, message: 'Already in this pool' }, { headers: NO_CACHE_HEADERS })
       
       // Join existing pool atomically
       const updated = await prisma.$transaction(async (tx) => {
@@ -91,12 +102,15 @@ export async function POST(req: NextRequest) {
           where: { id: existing.id },
           include: {
             hub: true, destination: true,
-            lead: { select: { id: true, name: true, email: true, gender: true } },
+            lead: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } },
             members: { include: { user: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } } } }
           }
         })
       })
-      return NextResponse.json({ pool: updated, joined: true })
+      if (updated) {
+        emitPoolEvent({ type: 'pool-joined', poolId: updated.id, timestamp: Date.now() })
+      }
+      return NextResponse.json({ pool: updated, joined: true }, { headers: NO_CACHE_HEADERS })
     }
 
     // Create new pool
@@ -109,13 +123,17 @@ export async function POST(req: NextRequest) {
         where: { id: newPool.id },
         include: {
           hub: true, destination: true,
-          lead: { select: { id: true, name: true, email: true, gender: true } },
+          lead: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } },
           members: { include: { user: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } } } }
         }
       })
     })
 
-    return NextResponse.json({ pool, joined: true, created: true }, { status: 201 })
+    if (pool) {
+      emitPoolEvent({ type: 'pool-created', poolId: pool.id, timestamp: Date.now() })
+    }
+
+    return NextResponse.json({ pool, joined: true, created: true }, { status: 201, headers: NO_CACHE_HEADERS })
   } catch (error) {
     console.error(error)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })

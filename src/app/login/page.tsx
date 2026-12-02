@@ -13,7 +13,14 @@ import {
   Loader2,
   Sparkles,
   ChevronRight,
-  RefreshCw
+  RefreshCw,
+  ChevronDown,
+  MapPin,
+  Users,
+  QrCode,
+  Shield,
+  ArrowUp,
+  Check
 } from 'lucide-react'
 import AutoSyncLogo from '@/components/Logo'
 
@@ -413,22 +420,282 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
-  return (
-    <div className="min-h-screen bg-page text-ink flex flex-col items-center justify-center p-4 sm:p-6">
-      <Suspense
-        fallback={
-          <div className="w-full max-w-md bg-surface border border-line rounded-card p-8 shadow-card space-y-4 animate-pulse">
-            <div className="h-8 w-36 bg-subtle rounded-btn" />
-            <div className="h-6 w-48 bg-subtle rounded-btn" />
-            <div className="h-12 w-full bg-subtle rounded-btn" />
-            <div className="h-11 w-full bg-subtle rounded-btn" />
-          </div>
-        }
-      >
-        <LoginForm />
-      </Suspense>
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth' })
+    }
+  }
 
-      <footer className="mt-6 text-center text-xs text-muted">
+  return (
+    <div className="min-h-screen bg-page text-ink flex flex-col">
+      {/* HERO SECTION: Prominent Student College Email Login Card */}
+      <section
+        id="login-hero"
+        className="min-h-screen flex flex-col items-center justify-center px-4 py-8 sm:p-6"
+      >
+        <Suspense
+          fallback={
+            <div className="w-full max-w-md bg-surface border border-line rounded-card p-8 shadow-card space-y-4 animate-pulse">
+              <div className="h-8 w-36 bg-subtle rounded-btn" />
+              <div className="h-6 w-48 bg-subtle rounded-btn" />
+              <div className="h-12 w-full bg-subtle rounded-btn" />
+              <div className="h-11 w-full bg-subtle rounded-btn" />
+            </div>
+          }
+        >
+          <LoginForm />
+        </Suspense>
+
+        <button
+          type="button"
+          onClick={() => scrollToSection('about-app')}
+          className="mt-5 inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-xs font-bold text-muted hover:text-ink shadow-card transition-all duration-150 cursor-pointer"
+        >
+          <span>About the app &amp; how pooling works</span>
+          <ChevronDown size={15} className="text-accent" />
+        </button>
+      </section>
+
+      {/* ABOUT THE APP SHOWCASE */}
+      <section
+        id="about-app"
+        aria-label="About AutoSync"
+        className="border-t border-line bg-surface py-14 sm:py-16"
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-10">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-btn bg-nav-active-bg border border-line text-nav-active-text text-xs font-bold">
+              <Sparkles size={13} />
+              <span>About AutoSync • RVITM Campus Pooling</span>
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+              How student cab &amp; auto pooling works
+            </h2>
+            <p className="text-sm text-muted leading-relaxed">
+              AutoSync connects verified RVITM students heading from nearby metro stations and transit hubs straight to campus—with real-time seat syncing and zero platform commission.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <span className="px-3 py-1.5 rounded-btn border border-line bg-page text-xs font-bold text-muted">
+                6 Fixed RVITM Hubs
+              </span>
+              <span className="px-3 py-1.5 rounded-btn border border-line bg-page text-xs font-bold text-muted">
+                300m Match Radius
+              </span>
+              <span className="px-3 py-1.5 rounded-btn border border-line bg-nav-active-bg text-xs font-bold text-nav-active-text">
+                ₹0 Platform Fee
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="rounded-card border border-line bg-page p-6 space-y-3 shadow-card">
+              <div className="w-10 h-10 rounded-btn bg-nav-active-bg text-nav-active-text flex items-center justify-center font-extrabold text-sm">
+                1
+              </div>
+              <h3 className="text-base font-extrabold text-ink">
+                Verify your student ID
+              </h3>
+              <p className="text-sm text-muted leading-relaxed">
+                Sign in with your official RVITM email (<span className="font-bold text-ink">usn.rvitm@rvei.edu.in</span>) and a 6-digit OTP delivered straight to your inbox.
+              </p>
+            </div>
+
+            <div className="rounded-card border border-line bg-page p-6 space-y-3 shadow-card">
+              <div className="w-10 h-10 rounded-btn bg-nav-active-bg text-nav-active-text flex items-center justify-center font-extrabold text-sm">
+                2
+              </div>
+              <h3 className="text-base font-extrabold text-ink">
+                Raise or join a live ride
+              </h3>
+              <p className="text-sm text-muted leading-relaxed">
+                Select your pickup hub—like Konanakunte Cross Metro, Yelachenahalli, or Gottigere—and post an Auto (max 3) or Cab (max 4) pool.
+              </p>
+            </div>
+
+            <div className="rounded-card border border-line bg-page p-6 space-y-3 shadow-card">
+              <div className="w-10 h-10 rounded-btn bg-nav-active-bg text-nav-active-text flex items-center justify-center font-extrabold text-sm">
+                3
+              </div>
+              <h3 className="text-base font-extrabold text-ink">
+                Sync &amp; depart together
+              </h3>
+              <p className="text-sm text-muted leading-relaxed">
+                Active pools and seat counts sync automatically across student devices so peers can join instantly and coordinate pickup with quick status chips.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* CAMPUS-VERIFIED SAFETY BENEFITS */}
+      <section
+        aria-label="Campus-verified safety benefits"
+        className="border-t border-line bg-page py-14 sm:py-16"
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-10">
+          <div className="text-center max-w-2xl mx-auto space-y-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-btn bg-success-bg border border-success-border text-success-text text-xs font-bold">
+              <ShieldCheck size={13} />
+              <span>Campus-Verified Safety</span>
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+              Ride only with fellow RVITM students
+            </h2>
+            <p className="text-sm text-muted leading-relaxed">
+              Every pool includes built-in verification and trip safety tools designed for daily campus commutes.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="rounded-card border border-line bg-surface p-6 space-y-3 shadow-card">
+              <div className="w-10 h-10 rounded-btn bg-nav-active-bg text-accent flex items-center justify-center">
+                <Users size={20} />
+              </div>
+              <h3 className="text-base font-extrabold text-ink">
+                College-email gated access
+              </h3>
+              <p className="text-sm text-muted leading-relaxed">
+                Only verified RVITM student accounts can view, post, or join rides—ensuring you always share your commute with campus peers.
+              </p>
+            </div>
+
+            <div className="rounded-card border border-line bg-surface p-6 space-y-3 shadow-card">
+              <div className="w-10 h-10 rounded-btn bg-women-bg border border-women-border text-women-text flex items-center justify-center">
+                <Shield size={20} />
+              </div>
+              <h3 className="text-base font-extrabold text-ink">
+                Women-only pool option
+              </h3>
+              <p className="text-sm text-muted leading-relaxed">
+                Toggle the Women-Only option when posting a ride so female students are matched exclusively with RVITM female co-riders.
+              </p>
+            </div>
+
+            <div className="rounded-card border border-line bg-surface p-6 space-y-3 shadow-card">
+              <div className="w-10 h-10 rounded-btn bg-danger-bg border border-danger-border text-danger-text flex items-center justify-center">
+                <MapPin size={20} />
+              </div>
+              <h3 className="text-base font-extrabold text-ink">
+                Plate logging &amp; 1-tap SOS
+              </h3>
+              <p className="text-sm text-muted leading-relaxed">
+                Record the auto or cab registration number, copy a shareable live trip summary, and trigger 1-tap 112 or emergency contact calling anytime.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* EASY FARE SPLITTING VIA UPI */}
+      <section
+        aria-label="Easy fare splitting"
+        className="border-t border-line bg-surface py-14 sm:py-16"
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-7 space-y-5">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-btn bg-nav-active-bg border border-line text-nav-active-text text-xs font-bold">
+                <QrCode size={13} />
+                <span>Direct Peer-to-Peer UPI</span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+                Easy fare splitting, zero fees
+              </h2>
+              <p className="text-sm text-muted leading-relaxed">
+                Skip awkward cash change or wallet markups. The Ride Lead enters the driver&apos;s fare once, and every co-rider settles directly via UPI.
+              </p>
+
+              <div className="space-y-3">
+                <div className="flex items-start gap-3 p-3.5 rounded-card border border-line bg-page">
+                  <div className="w-6 h-6 rounded-full bg-accent text-accent-contrast flex items-center justify-center shrink-0 mt-0.5">
+                    <Check size={13} className="stroke-[3]" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-ink">Equal or by-distance splits</div>
+                    <p className="text-xs text-muted mt-0.5">
+                      Divide the fare evenly across riders or adjust proportionally based on drop-off distance.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3 p-3.5 rounded-card border border-line bg-page">
+                  <div className="w-6 h-6 rounded-full bg-accent text-accent-contrast flex items-center justify-center shrink-0 mt-0.5">
+                    <Check size={13} className="stroke-[3]" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-ink">Instant UPI QR &amp; app deep links</div>
+                    <p className="text-xs text-muted mt-0.5">
+                      Scan with GPay, PhonePe, Paytm, or BHIM—pre-filled with the exact share amount and Ride Lead UPI ID.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3 p-3.5 rounded-card border border-line bg-page">
+                  <div className="w-6 h-6 rounded-full bg-accent text-accent-contrast flex items-center justify-center shrink-0 mt-0.5">
+                    <Check size={13} className="stroke-[3]" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-ink">Live settlement tracker</div>
+                    <p className="text-xs text-muted mt-0.5">
+                      Paid confirmations sync across every student&apos;s ride room automatically with 0% commission.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="rounded-card border border-line bg-page p-5 shadow-card space-y-4">
+                <div className="flex items-center justify-between border-b border-line pb-3">
+                  <div>
+                    <span className="text-xs font-bold text-nav-active-text uppercase tracking-wider">
+                      Example UPI Split
+                    </span>
+                    <h3 className="text-base font-extrabold text-ink mt-0.5">
+                      Konanakunte Metro → RVITM
+                    </h3>
+                  </div>
+                  <span className="text-xs font-bold px-2.5 py-1 rounded-btn bg-success-bg border border-success-border text-success-text">
+                    ₹0 fee
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-card bg-surface border border-line flex items-center justify-between">
+                  <span className="text-xs font-medium text-muted">Total Auto Fare (3 riders)</span>
+                  <span className="text-lg font-extrabold text-ink">₹90</span>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="p-3 rounded-btn bg-surface border border-line flex items-center justify-between text-xs">
+                    <span className="font-bold text-ink">Priya Sharma (Lead)</span>
+                    <span className="font-extrabold text-nav-active-text">₹30 • Receives</span>
+                  </div>
+                  <div className="p-3 rounded-btn bg-surface border border-line flex items-center justify-between text-xs">
+                    <span className="font-bold text-ink">Rahul Verma</span>
+                    <span className="font-extrabold text-success-text">₹30 • Paid via UPI</span>
+                  </div>
+                  <div className="p-3 rounded-btn bg-surface border border-line flex items-center justify-between text-xs">
+                    <span className="font-bold text-ink">Ananya Singh</span>
+                    <span className="font-extrabold text-success-text">₹30 • Paid via UPI</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('login-hero')}
+                  className="w-full min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all duration-150 cursor-pointer"
+                >
+                  <span>Sign in to start pooling</span>
+                  <ArrowUp size={15} />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-line bg-page py-6 px-4 text-center text-xs text-muted">
         RVITM Campus Commute • Zero platform fees
       </footer>
     </div>
