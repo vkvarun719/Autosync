@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { emitPoolEvent } from '@/lib/poolEvents'
 
 const SIM_NAMES = [
   'Kiran Patel',
@@ -89,6 +90,7 @@ export async function POST(
       })
     })
 
+    emitPoolEvent(id)
     return NextResponse.json({ pool: result, simulatedUser: simUser })
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Error'

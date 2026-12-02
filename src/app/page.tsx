@@ -124,8 +124,8 @@ export default function LandingPage() {
       <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-12 pb-16 sm:py-20 w-full flex-1 flex flex-col justify-center">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-7 space-y-6">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-btn border border-line bg-nav-active-bg text-nav-active-text text-xs font-bold">
-              <span className="w-2 h-2 rounded-full bg-accent" />
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-btn bg-accent text-accent-contrast text-xs font-bold shadow-card">
+              <span className="w-2 h-2 rounded-full bg-blush-light" />
               <span>Commute app for RVITM students only</span>
             </div>
 
@@ -145,7 +145,7 @@ export default function LandingPage() {
               <span className="px-3 py-1.5 rounded-btn border border-line bg-surface text-xs font-bold text-muted shadow-card">
                 👥 Max 4 riders
               </span>
-              <span className="px-3 py-1.5 rounded-btn border border-line bg-nav-active-bg text-xs font-bold text-nav-active-text">
+              <span className="px-3 py-1.5 rounded-btn bg-accent text-accent-contrast text-xs font-bold shadow-card">
                 ✨ ₹0 platform fee
               </span>
             </div>
@@ -177,7 +177,7 @@ export default function LandingPage() {
                   <div className="w-2.5 h-2.5 rounded-full bg-accent" />
                   <span className="text-xs font-extrabold text-ink uppercase tracking-wider">Ride leaving soon</span>
                 </div>
-                <span className="text-xs font-bold text-nav-active-text bg-nav-active-bg px-2.5 py-0.5 rounded-btn">
+                <span className="text-xs font-bold bg-accent text-accent-contrast px-2.5 py-0.5 rounded-btn">
                   3 of 3 filled
                 </span>
               </div>
@@ -252,7 +252,7 @@ export default function LandingPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="rounded-card border border-line bg-page p-6 space-y-3 shadow-card">
-              <div className="w-10 h-10 rounded-btn bg-nav-active-bg text-nav-active-text flex items-center justify-center font-extrabold text-sm">
+              <div className="w-10 h-10 rounded-btn bg-accent text-accent-contrast flex items-center justify-center font-extrabold text-sm">
                 1
               </div>
               <h3 className="text-base font-extrabold text-ink">Pick your transit stop</h3>
@@ -262,7 +262,7 @@ export default function LandingPage() {
             </div>
 
             <div className="rounded-card border border-line bg-page p-6 space-y-3 shadow-card">
-              <div className="w-10 h-10 rounded-btn bg-nav-active-bg text-nav-active-text flex items-center justify-center font-extrabold text-sm">
+              <div className="w-10 h-10 rounded-btn bg-accent text-accent-contrast flex items-center justify-center font-extrabold text-sm">
                 2
               </div>
               <h3 className="text-base font-extrabold text-ink">Match with students</h3>
@@ -272,7 +272,7 @@ export default function LandingPage() {
             </div>
 
             <div className="rounded-card border border-line bg-page p-6 space-y-3 shadow-card">
-              <div className="w-10 h-10 rounded-btn bg-nav-active-bg text-nav-active-text flex items-center justify-center font-extrabold text-sm">
+              <div className="w-10 h-10 rounded-btn bg-accent text-accent-contrast flex items-center justify-center font-extrabold text-sm">
                 3
               </div>
               <h3 className="text-base font-extrabold text-ink">Split fare via UPI</h3>

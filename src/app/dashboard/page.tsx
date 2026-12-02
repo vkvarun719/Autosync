@@ -25,6 +25,7 @@ import {
 import AppShell, { type NavTab } from '@/components/AppShell'
 import { PICKUP_LOCATIONS, DESTINATION_RVITM, LocationPoint } from '@/lib/locations'
 import { haversineDistance } from '@/lib/haversine'
+import { usePoolSync, broadcastPoolChange, syncSessionUser } from '@/lib/usePoolSync'
 import GoogleRouteMap from '@/components/GoogleRouteMap'
 import type { User, Pool } from '@/types'
 
@@ -132,20 +133,19 @@ function DashboardContent() {
     }
   }, [searchParams])
 
-  // Check auth session identically
+  // Check auth session identically and sync with central DB session
   useEffect(() => {
-    const userStr = localStorage.getItem('autosync_user')
-    if (!userStr) {
-      router.push('/login')
-      return
-    }
-    try {
-      const u = JSON.parse(userStr)
-      if (!u?.id) throw new Error('Invalid user')
-      setCurrentUser(u)
-    } catch {
-      localStorage.removeItem('autosync_user')
-      router.push('/login')
+    let active = true
+    syncSessionUser(
+      (u) => {
+        if (active) setCurrentUser(u)
+      },
+      () => {
+        if (active) router.push('/login')
+      }
+    )
+    return () => {
+      active = false
     }
   }, [router])
 
@@ -182,11 +182,11 @@ function DashboardContent() {
     fetchDistance(selectedLocation)
   }, [fetchDistance, selectedLocation])
 
-  // Fetch active rides identically
+  // Fetch active rides identically (never cached)
   const fetchPools = useCallback(async () => {
     try {
       setPoolsError(null)
-      const res = await fetch('/api/pools')
+      const res = await fetch('/api/pools', { cache: 'no-store' })
       const data = await res.json()
       if (!res.ok) {
         throw new Error(data.error || 'Could not load active rides')
@@ -203,11 +203,7 @@ function DashboardContent() {
     }
   }, [])
 
-  useEffect(() => {
-    fetchPools()
-    const interval = setInterval(fetchPools, 6000)
-    return () => clearInterval(interval)
-  }, [fetchPools])
+  usePoolSync(fetchPools, 3000)
 
   const handleSelectLocation = (loc: LocationPoint) => {
     if (selectedLocation.id === loc.id && distanceData) return
@@ -233,7 +229,7 @@ function DashboardContent() {
     setAlertMsg(null)
 
     try {
-      const hubsRes = await fetch('/api/hubs')
+      const hubsRes = await fetch('/api/hubs', { cache: 'no-store' })
       const hubsData = await hubsRes.json()
       const matchingHub =
         hubsData.hubs?.find(
@@ -264,6 +260,7 @@ function DashboardContent() {
       if (!res.ok) throw new Error(data.error || 'Failed to match or create ride')
 
       if (data.pool?.id) {
+        broadcastPoolChange(data.pool.id)
         router.push(`/pool/${data.pool.id}`)
       }
     } catch (err: unknown) {
@@ -300,6 +297,7 @@ function DashboardContent() {
         }
         throw new Error(data.error || 'Could not join ride')
       }
+      broadcastPoolChange(pool.id)
       router.push(`/pool/${pool.id}`)
     } catch (err: unknown) {
       setAlertMsg({

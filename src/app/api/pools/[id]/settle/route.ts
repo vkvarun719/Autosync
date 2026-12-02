@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { haversineDistance } from '@/lib/haversine'
+import { emitPoolEvent } from '@/lib/poolEvents'
 
 export async function POST(
   req: NextRequest,
@@ -99,6 +100,7 @@ export async function POST(
       },
     })
 
+    emitPoolEvent(id)
     return NextResponse.json({ pool: updatedPool, shares })
   } catch (error) {
     console.error(error)

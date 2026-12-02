@@ -5,6 +5,17 @@ import fs from 'fs'
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient | undefined }
 
 function getPrismaClient(): PrismaClient {
+  // Always honor an explicit shared DATABASE_URL when configured
+  if (process.env.DATABASE_URL) {
+    return new PrismaClient({
+      datasources: {
+        db: {
+          url: process.env.DATABASE_URL
+        }
+      }
+    })
+  }
+
   // If running on Vercel or AWS Lambda where root filesystem is read-only except /tmp
   if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
     const tmpDbPath = '/tmp/dev.db'
@@ -28,7 +39,7 @@ function getPrismaClient(): PrismaClient {
     })
   }
 
-  // Local environment or custom DATABASE_URL
+  // Local environment or Render persistent disk (prisma/dev.db)
   return new PrismaClient()
 }
 

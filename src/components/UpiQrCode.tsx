@@ -14,6 +14,8 @@ export default function UpiQrCode({ value, size = 130 }: UpiQrCodeProps) {
       <QRCodeSVG
         value={value}
         size={size}
+        fgColor="#111827"
+        bgColor="#FFFFFF"
         level="M"
         includeMargin={false}
       />

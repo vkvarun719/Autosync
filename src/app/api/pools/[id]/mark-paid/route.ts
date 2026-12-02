@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { emitPoolEvent } from '@/lib/poolEvents'
 
 export async function POST(
   req: NextRequest,
@@ -17,6 +18,7 @@ export async function POST(
       where: { id: member.id },
       data: { status: 'PAID', paidAt: new Date() },
     })
+    emitPoolEvent(id)
     return NextResponse.json({ member: updated })
   } catch (error) {
     console.error(error)

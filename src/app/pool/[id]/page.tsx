@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import {
@@ -26,6 +26,7 @@ import {
   AlertCircle
 } from 'lucide-react'
 import AppShell, { type NavTab } from '@/components/AppShell'
+import { usePoolSync, broadcastPoolChange, syncSessionUser } from '@/lib/usePoolSync'
 import type { Pool, User } from '@/types'
 
 const MapView = dynamic(() => import('@/components/MapView'), {
@@ -74,33 +75,33 @@ export default function PoolWaitingRoomPage() {
   const [savingPlate, setSavingPlate] = useState(false)
   const [sosModalOpen, setSosModalOpen] = useState(false)
 
-  const pollTimerRef = useRef<NodeJS.Timeout | null>(null)
-
   useEffect(() => {
-    const userStr = localStorage.getItem('autosync_user')
-    if (!userStr) {
-      router.push('/login')
-      return
-    }
-    try {
-      setCurrentUser(JSON.parse(userStr))
-    } catch {
-      router.push('/login')
+    let active = true
+    syncSessionUser(
+      (u) => {
+        if (active) setCurrentUser(u)
+      },
+      () => {
+        if (active) router.push('/login')
+      }
+    )
+    return () => {
+      active = false
     }
   }, [router])
 
   const fetchPoolData = useCallback(async () => {
     if (!poolId) return
     try {
-      const res = await fetch(`/api/pools/${poolId}`)
+      const res = await fetch(`/api/pools/${poolId}`, { cache: 'no-store' })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to fetch ride')
       setPool(data.pool)
       setErrorMsg('')
-      if (data.pool?.vehicleNumber) {
+      if (data.pool?.vehicleNumber && document.activeElement?.id !== 'plate-number') {
         setPlateInput(data.pool.vehicleNumber)
       }
-      if (data.pool?.totalFare) {
+      if (data.pool?.totalFare && document.activeElement?.id !== 'driver-fare') {
         setFareInput(String(data.pool.totalFare))
       }
     } catch (err: unknown) {
@@ -110,13 +111,7 @@ export default function PoolWaitingRoomPage() {
     }
   }, [poolId])
 
-  useEffect(() => {
-    fetchPoolData()
-    pollTimerRef.current = setInterval(fetchPoolData, 3000)
-    return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current)
-    }
-  }, [fetchPoolData])
+  usePoolSync(fetchPoolData, 3000)
 
   const [timeLeft, setTimeLeft] = useState<string>('10:00')
   useEffect(() => {
@@ -163,6 +158,7 @@ export default function PoolWaitingRoomPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to simulate student')
+      broadcastPoolChange(poolId)
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Simulation failed')
@@ -183,6 +179,7 @@ export default function PoolWaitingRoomPage() {
       })
       if (!res.ok) throw new Error('Status update failed')
       setMyStatus(status)
+      broadcastPoolChange(poolId)
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Could not update status')
@@ -202,6 +199,7 @@ export default function PoolWaitingRoomPage() {
         body: JSON.stringify({ vehicleNumber: plateInput.trim() }),
       })
       if (!res.ok) throw new Error('Failed to update plate')
+      broadcastPoolChange(poolId)
       await fetchPoolData()
       setCopyFeedback('Auto registration number saved!')
       setTimeout(() => setCopyFeedback(null), 2500)
@@ -232,6 +230,7 @@ export default function PoolWaitingRoomPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to calculate split')
+      broadcastPoolChange(poolId)
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Calculation failed')
@@ -249,6 +248,7 @@ export default function PoolWaitingRoomPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: targetUserId }),
       })
+      broadcastPoolChange(poolId)
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Could not mark paid')
@@ -264,6 +264,7 @@ export default function PoolWaitingRoomPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId: newLeadId }),
       })
+      broadcastPoolChange(poolId)
       await fetchPoolData()
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Could not transfer lead')
@@ -279,6 +280,7 @@ export default function PoolWaitingRoomPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sosTriggered: true }),
       })
+      broadcastPoolChange(poolId)
       await fetchPoolData()
     } catch (err) {
       console.error(err)

@@ -13,7 +13,7 @@ export default function AutoSyncLogo({ size = 32, showText = true, className = '
     <div className={`flex items-center gap-2.5 ${className}`}>
       <div
         style={{ width: size, height: size }}
-        className="rounded-btn bg-nav-active-bg border border-line flex items-center justify-center text-accent shrink-0 transition-transform duration-150 hover:scale-105"
+        className="rounded-btn bg-accent border border-line flex items-center justify-center text-accent-contrast shrink-0 transition-transform duration-150 hover:scale-105"
       >
         <svg
           viewBox="0 0 24 24"

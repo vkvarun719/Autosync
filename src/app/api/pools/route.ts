@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
+import { emitPoolEvent } from '@/lib/poolEvents'
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -33,7 +37,14 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: 'asc' }
   })
 
-  return NextResponse.json({ pools })
+  return NextResponse.json(
+    { pools },
+    {
+      headers: {
+        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      },
+    }
+  )
 }
 
 export async function POST(req: NextRequest) {
@@ -96,6 +107,7 @@ export async function POST(req: NextRequest) {
           }
         })
       })
+      emitPoolEvent(existing.id)
       return NextResponse.json({ pool: updated, joined: true })
     }
 
@@ -115,6 +127,7 @@ export async function POST(req: NextRequest) {
       })
     })
 
+    emitPoolEvent(pool?.id)
     return NextResponse.json({ pool, joined: true, created: true }, { status: 201 })
   } catch (error) {
     console.error(error)

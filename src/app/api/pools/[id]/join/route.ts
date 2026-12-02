@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { isValidRvitmEmail } from '@/app/api/auth/route'
+import { emitPoolEvent } from '@/lib/poolEvents'
+
+export const dynamic = 'force-dynamic'
 
 export async function POST(
   req: NextRequest,
@@ -10,6 +14,14 @@ export async function POST(
     const { userId } = await req.json()
     if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 })
 
+    const user = await prisma.user.findUnique({ where: { id: userId } })
+    if (!user || !isValidRvitmEmail(user.email)) {
+      return NextResponse.json(
+        { error: 'Only verified RVITM students (e.g. usn.rvitm@rvei.edu.in) can join rides.' },
+        { status: 403 }
+      )
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const pool = await tx.pool.findUnique({
         where: { id },
@@ -17,8 +29,11 @@ export async function POST(
       })
       if (!pool) throw new Error('Pool not found')
       if (pool.status !== 'WAITING') throw new Error('Pool is not accepting riders')
-      if (pool.seatsAvailable <= 0) throw new Error('Pool is full')
+      if (pool.seatsAvailable <= 0 || pool.members.length >= pool.maxSeats) throw new Error('Pool is full')
       if (new Date(pool.expiresAt) < new Date()) throw new Error('Pool has expired')
+      if (pool.womenOnly && user.gender !== 'FEMALE') {
+        throw new Error('Women-only pool is restricted to female riders')
+      }
 
       const existing = pool.members.find((m) => m.userId === userId)
       if (existing) throw new Error('Already in pool')
@@ -58,6 +73,7 @@ export async function POST(
       })
     })
 
+    emitPoolEvent(id)
     return NextResponse.json({ pool: result })
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Server error'

@@ -139,6 +139,32 @@ export async function POST(req: NextRequest) {
         }
       })
 
+      const hasSmtp = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim())
+      const isHttps =
+        req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https'
+      const challengeToken = createOtpChallengeToken(cleanEmail, generatedOtp, expiresAtMs)
+
+      if (!hasSmtp) {
+        console.log(`[DEMO OTP FALLBACK] SMTP_USER/SMTP_PASS missing — OTP for ${cleanEmail}: ${generatedOtp}`)
+        const response = NextResponse.json({
+          success: true,
+          demoFallback: true,
+          devOtp: generatedOtp,
+          message: `Demo verification mode: SMTP is not configured. Use code ${generatedOtp} below to sign in.`,
+          provider: 'demo-fallback'
+        })
+
+        response.cookies.set(OTP_CHALLENGE_COOKIE, challengeToken, {
+          httpOnly: true,
+          secure: isHttps,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: 10 * 60
+        })
+
+        return response
+      }
+
       // Dispatch OTP directly to the target email via live email service
       const dispatch = await sendOtpEmail({
         toEmail: cleanEmail,
@@ -153,12 +179,9 @@ export async function POST(req: NextRequest) {
         )
       }
 
-      const isHttps =
-        req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https'
-      const challengeToken = createOtpChallengeToken(cleanEmail, generatedOtp, expiresAtMs)
-
       const response = NextResponse.json({
         success: true,
+        demoFallback: false,
         message: `Live 6-digit access code sent to ${cleanEmail}. Please check your inbox (and Spam/Updates folder)!`,
         provider: dispatch.provider
       })
@@ -262,6 +285,9 @@ export async function POST(req: NextRequest) {
           name: user.name,
           email: user.email,
           rollId: user.rollId,
+          gender: user.gender,
+          defaultUpiId: user.defaultUpiId,
+          emergencyContact: user.emergencyContact,
           collegeName: user.collegeName
         }
       })
@@ -376,17 +402,26 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ authenticated: false, user: null }, { status: 401 })
     }
 
-    return NextResponse.json({
-      authenticated: true,
-      user: {
-        id: session.user.id,
-        name: session.user.name,
-        email: session.user.email,
-        rollId: session.user.rollId,
-        gender: session.user.gender,
-        collegeName: session.user.collegeName
+    return NextResponse.json(
+      {
+        authenticated: true,
+        user: {
+          id: session.user.id,
+          name: session.user.name,
+          email: session.user.email,
+          rollId: session.user.rollId,
+          gender: session.user.gender,
+          defaultUpiId: session.user.defaultUpiId,
+          emergencyContact: session.user.emergencyContact,
+          collegeName: session.user.collegeName
+        }
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
       }
-    })
+    )
   } catch (error) {
     console.error('Session error:', error)
     return NextResponse.json({ authenticated: false, user: null }, { status: 500 })
