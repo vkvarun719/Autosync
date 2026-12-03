@@ -1,26 +1,25 @@
 @import "tailwindcss";
 
 :root {
-  /* Blush & Dusty Blue Palette (Single Source of Truth) */
-  --bg-page: #fce4e1;
+  /* Daylight Fintech Palette (Single Source of Truth) */
+  --bg-page: #f6f7fb;
   --bg-surface: #ffffff;
-  --bg-surface-subtle: #fadbd8;
-  --border-default: #ecc6c2;
-  --border-strong: #d8aba6;
+  --bg-surface-subtle: #eef1f7;
+  --border-default: #e5e7ef;
+  --border-strong: #cdd2e0;
   --text-primary: #111827;
-  --text-muted: #4b5563;
+  --text-muted: #5b6475;
 
-  --accent: #5b6e91;
-  --accent-hover: #4c5e7e;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
   --accent-contrast: #ffffff;
-  --nav-active-bg: #fadbd8;
-  --nav-active-text: #485978;
+  --nav-active-bg: #eef0ff;
+  --nav-active-text: #4338ca;
 
-  /* Brand & Accent Helpers */
-  --dusty-blue: #667a9e;
-  --dusty-blue-deep: #5b6e91;
-  --blush-light: #fce4e1;
-  --blush-tint: #fadbd8;
+  --dusty-blue: #4f46e5;
+  --dusty-blue-deep: #4338ca;
+  --blush-light: #eef0ff;
+  --blush-tint: #eef1f7;
 
   /* Accessible Light-Mode Semantic Tokens (>= 4.5:1 contrast) */
   --success-bg: #ecfdf5;
@@ -28,22 +27,22 @@
   --success-text: #047857;
   --warning-bg: #fffbeb;
   --warning-border: #fde68a;
-  --warning-text: #92400e;
+  --warning-text: #b45309;
   --danger-bg: #fef2f2;
   --danger-border: #fecaca;
   --danger-text: #b91c1c;
   --danger-solid: #dc2626;
   --danger-solid-hover: #b91c1c;
-  --women-bg: #fadbd8;
-  --women-border: #d8aba6;
-  --women-text: #111827;
+  --women-bg: #fdf2f8;
+  --women-border: #fbcfe8;
+  --women-text: #9d174d;
   --scrim: rgba(17, 24, 39, 0.48);
   --surface-translucent: rgba(255, 255, 255, 0.94);
 
   /* Radii & Shadows */
   --radius-card: 12px;
   --radius-button: 12px;
-  --shadow-card: 0 1px 4px rgba(17, 24, 39, 0.08);
+  --shadow-card: 0 1px 3px rgba(17, 24, 39, 0.08);
   --shadow-popover: 0 10px 25px -5px rgba(17, 24, 39, 0.14);
 }
 
