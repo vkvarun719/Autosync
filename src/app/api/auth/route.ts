@@ -20,6 +20,63 @@ function getOtpSigningSecret(): string {
   )
 }
 
+function getSessionSigningSecret(): string {
+  const secret = process.env.AUTH_SECRET?.trim()
+  if (secret) return secret
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('AUTH_SECRET must be configured for production sessions')
+  }
+  return getOtpSigningSecret()
+}
+
+interface SignedSessionUser {
+  id: string
+  name: string
+  email: string
+  rollId: string
+  gender: string
+  defaultUpiId: string | null
+  emergencyContact: string | null
+  collegeName: string | null
+}
+
+interface SignedSessionClaims {
+  user: SignedSessionUser
+  expiresAt: number
+}
+
+function createSessionToken(user: SignedSessionUser, expiresAt: number): string {
+  const payload = Buffer.from(JSON.stringify({ user, expiresAt })).toString('base64url')
+  const signature = crypto.createHmac('sha256', getSessionSigningSecret()).update(payload).digest('hex')
+  return `${payload}.${signature}`
+}
+
+function readSessionToken(token: string): SignedSessionClaims | null {
+  try {
+    const [payload, signature, extra] = token.split('.')
+    if (!payload || !signature || extra || !/^[a-f0-9]{64}$/i.test(signature)) return null
+
+    const expectedSignature = crypto.createHmac('sha256', getSessionSigningSecret()).update(payload).digest('hex')
+    if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) return null
+
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as SignedSessionClaims
+    const user = claims?.user
+    if (
+      !user?.id ||
+      !user.email ||
+      !user.name ||
+      typeof claims.expiresAt !== 'number' ||
+      claims.expiresAt <= Date.now()
+    ) {
+      return null
+    }
+
+    return claims
+  } catch {
+    return null
+  }
+}
+
 function createOtpChallengeToken(email: string, otp: string, expiresAtMs: number): string {
   const secret = getOtpSigningSecret()
   const salt = crypto.randomBytes(16).toString('hex')
@@ -94,6 +151,17 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { action, email, otp } = body
     const domain = getAllowedDomain()
+
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !process.env.AUTH_SECRET?.trim() &&
+      (action === 'verify-otp' || action === 'demo-login')
+    ) {
+      return NextResponse.json(
+        { error: 'Server auth is not configured. Set AUTH_SECRET in the deployment environment.' },
+        { status: 500 }
+      )
+    }
 
     // 1. Send OTP Action with Rate Limiting (Max 5 attempts / hour)
     if (action === 'send-otp') {
@@ -264,8 +332,8 @@ export async function POST(req: NextRequest) {
       }
 
       // Create cryptographically secure session token
-      const sessionToken = crypto.randomUUID()
       const sessionExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 days
+      const sessionToken = createSessionToken(user, sessionExpiry.getTime())
 
       await prisma.session.create({
         data: {
@@ -334,12 +402,13 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      const sessionToken = crypto.randomUUID()
+      const sessionExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      const sessionToken = createSessionToken(user, sessionExpiry.getTime())
       await prisma.session.create({
         data: {
           token: sessionToken,
           userId: user.id,
-          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+          expiresAt: sessionExpiry
         }
       })
 
@@ -393,6 +462,19 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ authenticated: false, user: null }, { status: 401 })
     }
 
+    const signedSession = readSessionToken(sessionToken)
+    if (signedSession) {
+      return NextResponse.json(
+        { authenticated: true, user: signedSession.user },
+        {
+          headers: {
+            'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+          },
+        }
+      )
+    }
+
+    // Continue accepting existing opaque session cookies during the rollout.
     const session = await prisma.session.findUnique({
       where: { token: sessionToken },
       include: { user: true }
