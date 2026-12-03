@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
 import { emitPoolEvent } from '@/lib/poolEvents'
+import { resolveSessionUser } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,8 +12,11 @@ export async function POST(
 ) {
   try {
     const { id } = await params
-    const { userId } = await req.json()
-    if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 })
+    const sessionUser = await resolveSessionUser(req)
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Please log in to join a ride.' }, { status: 401 })
+    }
+    const userId = sessionUser.id
 
     const user = await prisma.user.findUnique({ where: { id: userId } })
     if (!user || !isValidRvitmEmail(user.email)) {
@@ -27,6 +31,8 @@ export async function POST(
         where: { id },
         include: { members: true },
       })
+      const memberUser = await tx.user.findUnique({ where: { id: userId }, select: { id: true } })
+      if (!memberUser) throw new Error('User not found')
       if (!pool) throw new Error('Pool not found')
       if (pool.status !== 'WAITING') throw new Error('Pool is not accepting riders')
       if (pool.seatsAvailable <= 0 || pool.members.length >= pool.maxSeats) throw new Error('Pool is full')
@@ -43,7 +49,10 @@ export async function POST(
         data: { seatsAvailable: { decrement: 1 } },
       })
       await tx.poolMember.create({
-        data: { poolId: id, userId },
+        data: {
+          pool: { connect: { id: pool.id } },
+          user: { connect: { id: memberUser.id } },
+        },
       })
 
       return tx.pool.findUnique({

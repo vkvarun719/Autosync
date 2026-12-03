@@ -9,11 +9,13 @@ import {
   QrCode,
   LogOut,
   ShieldCheck,
+  History,
+  UserRound,
 } from 'lucide-react'
 import AutoSyncLogo from '@/components/Logo'
 import type { User } from '@/types'
 
-export type NavTab = 'find' | 'post' | 'my-rides' | 'payments'
+export type NavTab = 'find' | 'post' | 'my-rides' | 'history' | 'payments' | 'profile'
 
 interface AppShellProps {
   activeTab: NavTab
@@ -27,6 +29,8 @@ const NAV_ITEMS: { id: NavTab; label: string; mobileLabel: string; icon: React.C
   { id: 'find', label: 'Find a ride', mobileLabel: 'Find', icon: Compass },
   { id: 'post', label: 'Post a ride', mobileLabel: 'Post', icon: PlusCircle },
   { id: 'my-rides', label: 'My rides', mobileLabel: 'My rides', icon: Car },
+  { id: 'history', label: 'History', mobileLabel: 'History', icon: History },
+  { id: 'profile', label: 'Profile', mobileLabel: 'Profile', icon: UserRound },
   { id: 'payments', label: 'UPI payments', mobileLabel: 'Payments', icon: QrCode },
 ]
 
@@ -135,7 +139,7 @@ export default function AppShell({
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-line px-2 py-1.5 grid grid-cols-4 gap-1 shadow-card"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-line px-1 py-1.5 grid grid-cols-6 gap-0.5 shadow-card"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon

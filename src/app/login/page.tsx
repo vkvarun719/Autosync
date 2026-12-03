@@ -56,6 +56,7 @@ function LoginForm() {
 
   const [step, setStep] = useState<'EMAIL' | 'OTP'>('EMAIL')
   const [email, setEmail] = useState('')
+  const [gender, setGender] = useState('')
   const [otp, setOtp] = useState('')
   const [devOtp, setDevOtp] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -109,6 +110,11 @@ function LoginForm() {
       return
     }
 
+    if (!gender) {
+      setErrorMessage('Please select your gender before continuing.')
+      return
+    }
+
     setLoading(true)
     try {
       const res = await fetch('/api/auth', {
@@ -159,7 +165,8 @@ function LoginForm() {
         body: JSON.stringify({
           action: 'verify-otp',
           email: email.trim().toLowerCase(),
-          otp: cleanOtp
+          otp: cleanOtp,
+          gender
         })
       })
 
@@ -287,6 +294,27 @@ function LoginForm() {
             </div>
             <p className="text-xs text-muted mt-1.5">
               We&apos;ll send a 6-digit one-time verification code to confirm your student ID.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="student-gender" className="block text-xs font-bold text-ink mb-1.5">
+              Gender
+            </label>
+            <select
+              id="student-gender"
+              required
+              value={gender}
+              onChange={(e) => setGender(e.target.value)}
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-btn border border-line-strong bg-surface text-ink text-sm font-medium transition-all duration-150"
+            >
+              <option value="" disabled>Select your gender</option>
+              <option value="FEMALE">Female</option>
+              <option value="MALE">Male</option>
+              <option value="OTHER">Other</option>
+            </select>
+            <p className="text-xs text-muted mt-1.5">
+              This profile choice is used to apply women-only ride matching.
             </p>
           </div>
 
@@ -455,7 +483,8 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="min-h-screen bg-page text-ink flex flex-col">
+    <div className="min-h-screen bg-page text-ink grid grid-cols-1 lg:grid-cols-12">
+      <div className="order-2 min-w-0 lg:order-1 lg:col-span-7 lg:h-screen lg:overflow-y-auto">
       {/* Top Sticky Navbar */}
       <header className="w-full border-b border-line sticky top-0 z-40 bg-surface/95 backdrop-blur-sm">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-[68px] flex items-center justify-between gap-4">
@@ -503,10 +532,10 @@ export default function LoginPage() {
       <section className="max-w-6xl mx-auto w-full px-4 sm:px-6 py-10 sm:py-16">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           {/* Left Hero Column */}
-          <div className="lg:col-span-6 space-y-6">
+          <div className="lg:col-span-12 space-y-6">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-btn bg-accent text-accent-contrast text-xs font-bold shadow-card">
               <span className="w-2 h-2 rounded-full bg-blush-light" />
-              <span>Student-Only Cab &amp; Auto Pooling</span>
+              <span>AutoSync · Student-Only Cab &amp; Auto Pooling</span>
             </div>
 
             <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-ink leading-[1.12]">
@@ -552,21 +581,6 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {/* Right Hero Column: Prominent Student Email Login Card */}
-          <div className="lg:col-span-6">
-            <Suspense
-              fallback={
-                <div className="w-full max-w-md mx-auto lg:ml-auto bg-surface border border-line rounded-card p-8 shadow-card space-y-4 animate-pulse">
-                  <div className="h-8 w-36 bg-subtle rounded-btn" />
-                  <div className="h-6 w-48 bg-subtle rounded-btn" />
-                  <div className="h-12 w-full bg-subtle rounded-btn" />
-                  <div className="h-11 w-full bg-subtle rounded-btn" />
-                </div>
-              }
-            >
-              <LoginForm />
-            </Suspense>
-          </div>
         </div>
       </section>
 
@@ -651,7 +665,7 @@ export default function LoginPage() {
             </a>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <article className="rounded-card border border-white/20 bg-white/10 backdrop-blur-xs p-6 space-y-3">
               <div className="w-10 h-10 rounded-btn bg-blush-light text-ink flex items-center justify-center">
                 <ShieldCheck size={20} className="text-accent" />
@@ -672,7 +686,7 @@ export default function LoginPage() {
                 Women-only pools &amp; RTO limits
               </h3>
               <p className="text-sm text-white/85 leading-relaxed">
-                Toggle a Women-Only pool anytime, with atomic capacity limits enforced by the server—max 3 seats for Autos and max 4 seats for Cabs.
+                Women-only matching uses the gender saved to your profile at sign-in. Gender is self-reported; the server checks that saved value when creating or joining a pool. Auto and Cab seat limits are enforced server-side.
               </p>
             </article>
 
@@ -687,7 +701,34 @@ export default function LoginPage() {
                 Record the auto or cab registration plate in the live waiting room, copy a shareable trip summary in one click, or trigger 112 and your emergency contact.
               </p>
             </article>
+
+            <article className="rounded-card border border-white/20 bg-white/10 backdrop-blur-xs p-6 space-y-3">
+              <div className="w-10 h-10 rounded-btn bg-blush-light text-ink flex items-center justify-center">
+                <Users size={20} className="text-accent" />
+              </div>
+              <h3 className="text-base font-extrabold text-white">
+                One-tap parent ride sharing
+              </h3>
+              <p className="text-sm text-white/85 leading-relaxed">
+                Save a parent or guardian number in your profile, then call or share the ride route through WhatsApp from an active ride card. Sharing is initiated by you.
+              </p>
+            </article>
           </div>
+        </div>
+      </section>
+
+      <section className="border-b border-line bg-page py-12 sm:py-16">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-btn bg-surface border border-line text-nav-active-text text-xs font-bold uppercase tracking-wider shadow-card">
+            <RefreshCw size={13} className="text-accent" />
+            <span>Real-time cross-device syncing</span>
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+            Ride requests stay in sync across student devices
+          </h2>
+          <p className="text-sm sm:text-base text-muted leading-relaxed max-w-3xl">
+            New ride requests, joins, and status changes are stored by the shared backend and refreshed on connected dashboards. A persistent PostgreSQL database keeps the same ride data available across app instances.
+          </p>
         </div>
       </section>
 
@@ -783,6 +824,27 @@ export default function LoginPage() {
           </a>
         </div>
       </footer>
+      </div>
+
+      <aside
+        id="login-card"
+        className="order-1 lg:order-2 lg:col-span-5 lg:sticky lg:top-0 lg:h-screen flex items-center justify-center p-4 sm:p-8 bg-page border-t lg:border-t-0 lg:border-l border-line"
+      >
+        <div className="w-full max-w-md">
+          <Suspense
+            fallback={
+              <div className="w-full bg-surface border border-line rounded-card p-8 shadow-card space-y-4 animate-pulse">
+                <div className="h-8 w-36 bg-subtle rounded-btn" />
+                <div className="h-6 w-48 bg-subtle rounded-btn" />
+                <div className="h-12 w-full bg-subtle rounded-btn" />
+                <div className="h-11 w-full bg-subtle rounded-btn" />
+              </div>
+            }
+          >
+            <LoginForm />
+          </Suspense>
+        </div>
+      </aside>
     </div>
   )
 }

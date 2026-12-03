@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
 import { emitPoolEvent } from '@/lib/poolEvents'
+import { resolveSessionUser } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -50,17 +51,27 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { hubId, destinationId, vehicleType, womenOnly, userId } = body
+    const { hubId, destinationId, vehicleType, womenOnly } = body
 
-    if (!hubId || !destinationId || !vehicleType || !userId) {
+    if (!hubId || !destinationId || !vehicleType) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
 
-    // Restrict ride sharing to verified RVITM students
+    const sessionUser = await resolveSessionUser(req)
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Please log in to create or join a ride.' }, { status: 401 })
+    }
+    const userId = sessionUser.id
     const user = await prisma.user.findUnique({ where: { id: userId } })
     if (!user || !isValidRvitmEmail(user.email)) {
       return NextResponse.json(
         { error: 'Only verified RVITM students (e.g. usn.rvitm@rvei.edu.in) can create or join rides.' },
+        { status: 403 }
+      )
+    }
+    if (womenOnly && user.gender !== 'FEMALE') {
+      return NextResponse.json(
+        { error: 'Women-only rides are available only to female riders.' },
         { status: 403 }
       )
     }
@@ -96,8 +107,15 @@ export async function POST(req: NextRequest) {
       const updated = await prisma.$transaction(async (tx) => {
         const pool = await tx.pool.findUnique({ where: { id: existing.id } })
         if (!pool || pool.seatsAvailable <= 0) throw new Error('Pool full')
+        const memberUser = await tx.user.findUnique({ where: { id: userId }, select: { id: true } })
+        if (!memberUser) throw new Error('User not found')
         await tx.pool.update({ where: { id: existing.id }, data: { seatsAvailable: { decrement: 1 }, leadId: pool.leadId || userId } })
-        await tx.poolMember.create({ data: { poolId: existing.id, userId } })
+        await tx.poolMember.create({
+          data: {
+            pool: { connect: { id: pool.id } },
+            user: { connect: { id: memberUser.id } },
+          },
+        })
         return tx.pool.findUnique({
           where: { id: existing.id },
           include: {
@@ -113,10 +131,17 @@ export async function POST(req: NextRequest) {
 
     // Create new pool
     const pool = await prisma.$transaction(async (tx) => {
+      const memberUser = await tx.user.findUnique({ where: { id: userId }, select: { id: true } })
+      if (!memberUser) throw new Error('User not found')
       const newPool = await tx.pool.create({
         data: { hubId, destinationId, vehicleType, womenOnly: womenOnly ?? false, maxSeats, seatsAvailable: maxSeats - 1, leadId: userId, expiresAt }
       })
-      await tx.poolMember.create({ data: { poolId: newPool.id, userId } })
+      await tx.poolMember.create({
+        data: {
+          pool: { connect: { id: newPool.id } },
+          user: { connect: { id: memberUser.id } },
+        },
+      })
       return tx.pool.findUnique({
         where: { id: newPool.id },
         include: {

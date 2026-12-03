@@ -4,6 +4,9 @@ export interface User {
   name: string
   rollId: string
   gender: string
+  phone?: string | null
+  parentName?: string | null
+  parentPhone?: string | null
   defaultUpiId?: string | null
   emergencyContact?: string | null
   collegeName?: string | null
@@ -59,6 +62,28 @@ export interface Pool {
   destination: Destination
   lead?: User | null
   members: PoolMember[]
+}
+
+export interface RideHistoryEntry {
+  id: string
+  status: string
+  vehicleType: 'AUTO' | 'CAB'
+  totalFare: number | null
+  splitType: string | null
+  maxSeats: number
+  leadId: string | null
+  createdAt: string
+  expiresAt: string
+  hub: Pick<Hub, 'id' | 'name'>
+  destination: Pick<Destination, 'id' | 'name'>
+  members: Array<{
+    id: string
+    userId: string
+    status: string
+    shareAmt: number | null
+    joinedAt: string
+    user: Pick<User, 'id' | 'name'>
+  }>
 }
 
 export interface StatusUpdate {

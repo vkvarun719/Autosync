@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import crypto from 'crypto'
 import { sendOtpEmail } from '@/lib/email'
+import { createSessionToken, resolveSessionUser } from '@/lib/session'
 
 export const runtime = 'nodejs'
 
@@ -18,63 +19,6 @@ function getOtpSigningSecret(): string {
     process.env.RESEND_API_KEY ||
     'autosync-rvitm-2026-otp-secret'
   )
-}
-
-function getSessionSigningSecret(): string {
-  const secret = process.env.AUTH_SECRET?.trim()
-  if (secret) return secret
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('AUTH_SECRET must be configured for production sessions')
-  }
-  return getOtpSigningSecret()
-}
-
-interface SignedSessionUser {
-  id: string
-  name: string
-  email: string
-  rollId: string
-  gender: string
-  defaultUpiId: string | null
-  emergencyContact: string | null
-  collegeName: string | null
-}
-
-interface SignedSessionClaims {
-  user: SignedSessionUser
-  expiresAt: number
-}
-
-function createSessionToken(user: SignedSessionUser, expiresAt: number): string {
-  const payload = Buffer.from(JSON.stringify({ user, expiresAt })).toString('base64url')
-  const signature = crypto.createHmac('sha256', getSessionSigningSecret()).update(payload).digest('hex')
-  return `${payload}.${signature}`
-}
-
-function readSessionToken(token: string): SignedSessionClaims | null {
-  try {
-    const [payload, signature, extra] = token.split('.')
-    if (!payload || !signature || extra || !/^[a-f0-9]{64}$/i.test(signature)) return null
-
-    const expectedSignature = crypto.createHmac('sha256', getSessionSigningSecret()).update(payload).digest('hex')
-    if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) return null
-
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as SignedSessionClaims
-    const user = claims?.user
-    if (
-      !user?.id ||
-      !user.email ||
-      !user.name ||
-      typeof claims.expiresAt !== 'number' ||
-      claims.expiresAt <= Date.now()
-    ) {
-      return null
-    }
-
-    return claims
-  } catch {
-    return null
-  }
 }
 
 function createOtpChallengeToken(email: string, otp: string, expiresAtMs: number): string {
@@ -267,12 +211,19 @@ export async function POST(req: NextRequest) {
 
     // 2. Verify OTP Action & Session Creation
     if (action === 'verify-otp') {
-      if (!email || !otp) {
-        return NextResponse.json({ error: 'Email and 6-digit OTP are required.' }, { status: 400 })
+      if (!email || !otp || !body.gender) {
+        return NextResponse.json(
+          { error: 'Email, gender, and 6-digit OTP are required.' },
+          { status: 400 }
+        )
       }
 
       const cleanEmail = email.toLowerCase().trim()
       const cleanOtp = otp.toString().trim()
+      const gender = typeof body.gender === 'string' ? body.gender.toUpperCase() : ''
+      if (!['FEMALE', 'MALE', 'OTHER'].includes(gender)) {
+        return NextResponse.json({ error: 'Please select a valid gender.' }, { status: 400 })
+      }
 
       if (!isValidRvitmEmail(cleanEmail)) {
         return NextResponse.json(
@@ -308,28 +259,25 @@ export async function POST(req: NextRequest) {
         }).catch(() => {})
       }
 
-      // Find or create RVITM student user
-      let user = await prisma.user.findUnique({ where: { email: cleanEmail } })
-      if (!user) {
-        // Extract USN if format is like rvit25bai050.rvitm@rvei.edu.in
-        const prefix = cleanEmail.split('@')[0]
-        const usnCandidate = prefix.split('.')[0]
-        const rollId = usnCandidate.toUpperCase()
-        const formattedName = rollId.startsWith('RVIT')
-          ? `Student ${rollId}`
-          : `${prefix} (RVITM)`
+      const prefix = cleanEmail.split('@')[0]
+      const usnCandidate = prefix.split('.')[0]
+      const rollId = usnCandidate.toUpperCase()
+      const formattedName = rollId.startsWith('RVIT')
+        ? `Student ${rollId}`
+        : `${prefix} (RVITM)`
 
-        user = await prisma.user.create({
-          data: {
-            email: cleanEmail,
-            name: formattedName,
-            rollId: rollId || '1RVITM',
-            gender: 'OTHER',
-            collegeName: 'R V Institute of Technology and Management',
-            defaultUpiId: `${cleanEmail.split('@')[0].replace(/\./g, '')}@okhdfc`
-          }
-        })
-      }
+      const user = await prisma.user.upsert({
+        where: { email: cleanEmail },
+        create: {
+          email: cleanEmail,
+          name: formattedName,
+          rollId: rollId || '1RVITM',
+          gender,
+          collegeName: 'R V Institute of Technology and Management',
+          defaultUpiId: `${prefix.replace(/\./g, '')}@okhdfc`,
+        },
+        update: { gender },
+      })
 
       // Create cryptographically secure session token
       const sessionExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 days
@@ -386,21 +334,22 @@ export async function POST(req: NextRequest) {
         'rvit22bec042.rvitm@rvei.edu.in',
         'rvit23bis019.rvitm@rvei.edu.in'
       ]
-      const personaEmail = demoEmails[body.persona ?? 0]
-      let user = await prisma.user.findUnique({ where: { email: personaEmail } })
-
-      if (!user) {
-        // Fallback create demo user if seed was modified
-        user = await prisma.user.create({
-          data: {
-            email: personaEmail,
-            name: body.persona === 0 ? 'Priya Sharma' : body.persona === 1 ? 'Rahul Verma' : 'Ananya Singh',
-            rollId: body.persona === 0 ? 'RVIT22BCS085' : body.persona === 1 ? 'RVIT22BEC042' : 'RVIT23BIS019',
-            gender: body.persona === 1 ? 'MALE' : 'FEMALE',
-            collegeName: 'R V Institute of Technology and Management'
-          }
-        })
+      const personaIndex = Number.isInteger(body.persona) ? body.persona : 0
+      if (personaIndex < 0 || personaIndex >= demoEmails.length) {
+        return NextResponse.json({ error: 'Invalid demo persona.' }, { status: 400 })
       }
+      const personaEmail = demoEmails[personaIndex]
+      const user = await prisma.user.upsert({
+        where: { email: personaEmail },
+        create: {
+          email: personaEmail,
+          name: personaIndex === 0 ? 'Priya Sharma' : personaIndex === 1 ? 'Rahul Verma' : 'Ananya Singh',
+          rollId: personaIndex === 0 ? 'RVIT22BCS085' : personaIndex === 1 ? 'RVIT22BEC042' : 'RVIT23BIS019',
+          gender: personaIndex === 1 ? 'MALE' : 'FEMALE',
+          collegeName: 'R V Institute of Technology and Management',
+        },
+        update: {},
+      })
 
       const sessionExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
       const sessionToken = createSessionToken(user, sessionExpiry.getTime())
@@ -457,46 +406,15 @@ export async function POST(req: NextRequest) {
 // GET /api/auth: Returns authenticated user profile from session cookie
 export async function GET(req: NextRequest) {
   try {
-    const sessionToken = req.cookies.get('autosync_session')?.value
-    if (!sessionToken) {
-      return NextResponse.json({ authenticated: false, user: null }, { status: 401 })
-    }
-
-    const signedSession = readSessionToken(sessionToken)
-    if (signedSession) {
-      return NextResponse.json(
-        { authenticated: true, user: signedSession.user },
-        {
-          headers: {
-            'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-          },
-        }
-      )
-    }
-
-    // Continue accepting existing opaque session cookies during the rollout.
-    const session = await prisma.session.findUnique({
-      where: { token: sessionToken },
-      include: { user: true }
-    })
-
-    if (!session || session.expiresAt < new Date()) {
+    const user = await resolveSessionUser(req)
+    if (!user) {
       return NextResponse.json({ authenticated: false, user: null }, { status: 401 })
     }
 
     return NextResponse.json(
       {
         authenticated: true,
-        user: {
-          id: session.user.id,
-          name: session.user.name,
-          email: session.user.email,
-          rollId: session.user.rollId,
-          gender: session.user.gender,
-          defaultUpiId: session.user.defaultUpiId,
-          emergencyContact: session.user.emergencyContact,
-          collegeName: session.user.collegeName
-        }
+        user
       },
       {
         headers: {

@@ -3,8 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = "file:./dev.db"
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 model User {
@@ -13,6 +13,9 @@ model User {
   name             String
   rollId           String   @default("RVITM")
   gender           String   @default("OTHER")
+  phone            String?
+  parentName       String?
+  parentPhone      String?
   defaultUpiId     String?
   emergencyContact String?
   collegeName      String?  @default("R V Institute of Technology and Management")

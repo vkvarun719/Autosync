@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react'
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
@@ -21,13 +21,24 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  History,
+  Phone,
+  MessageCircle,
 } from 'lucide-react'
 import AppShell, { type NavTab } from '@/components/AppShell'
+import ProfilePanel from './ProfilePanel'
 import { PICKUP_LOCATIONS, DESTINATION_RVITM, LocationPoint } from '@/lib/locations'
 import { haversineDistance } from '@/lib/haversine'
 import { usePoolSync, broadcastPoolChange, syncSessionUser } from '@/lib/usePoolSync'
+import {
+  cacheHistoryEntries,
+  cachePoolForUser,
+  cacheRidesForUser,
+  mergeRideHistory,
+  readCachedRideHistory,
+} from '@/lib/rideHistoryCache'
 import GoogleRouteMap from '@/components/GoogleRouteMap'
-import type { User, Pool } from '@/types'
+import type { User, Pool, RideHistoryEntry } from '@/types'
 
 const UpiQrCode = dynamic(() => import('@/components/UpiQrCode'), {
   ssr: false,
@@ -49,6 +60,15 @@ function getMinutesUntil(expiresAtIso: string): number {
   return Math.max(1, Math.ceil(diffMs / 60000))
 }
 
+function formatRideDateTime(dateIso: string): string {
+  const date = new Date(dateIso)
+  if (Number.isNaN(date.getTime())) return 'Date unavailable'
+  return date.toLocaleString('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+}
+
 function estimatePerPersonFare(pool: Pool): number {
   if (pool.totalFare && pool.members.length > 0) {
     return Math.round(pool.totalFare / pool.members.length)
@@ -63,6 +83,59 @@ function estimatePerPersonFare(pool: Pool): number {
   const autoTotal = Math.max(30, Math.round(30 + Math.max(0, roadKm - 2) * 15))
   const totalEstimated = pool.vehicleType === 'CAB' ? Math.round(autoTotal * 1.3) : autoTotal
   return Math.ceil(totalEstimated / Math.max(1, pool.maxSeats))
+}
+
+function getWhatsAppNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '')
+  if (digits.length === 10) return `91${digits}`
+  if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`
+  return digits
+}
+
+function RideSafetyActions({
+  pool,
+  parentPhone,
+  onOpenProfile,
+}: {
+  pool: Pool
+  parentPhone?: string | null
+  onOpenProfile: () => void
+}) {
+  if (!parentPhone) {
+    return (
+      <button
+        type="button"
+        onClick={onOpenProfile}
+        className="w-full min-h-[44px] px-3 rounded-btn border border-line bg-page hover:bg-subtle text-nav-active-text font-bold text-xs transition-all duration-150"
+      >
+        Add parent contact in Profile
+      </button>
+    )
+  }
+
+  const rideLink = typeof window === 'undefined' ? '' : `${window.location.origin}/pool/${pool.id}`
+  const message = `My AutoSync ride: ${pool.hub.name} to ${pool.destination.name}, ${formatRideDateTime(pool.createdAt)}. Track ride details: ${rideLink}`
+
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <a
+        href={`tel:${parentPhone}`}
+        className="min-h-[44px] px-2 rounded-btn border border-line bg-page hover:bg-subtle text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all duration-150"
+      >
+        <Phone size={14} />
+        <span>Call Parent</span>
+      </a>
+      <a
+        href={`https://wa.me/${getWhatsAppNumber(parentPhone)}?text=${encodeURIComponent(message)}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="min-h-[44px] px-2 rounded-btn border border-line bg-page hover:bg-subtle text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all duration-150"
+      >
+        <MessageCircle size={14} />
+        <span>Share on WhatsApp</span>
+      </a>
+    </div>
+  )
 }
 
 function RideCardSkeleton() {
@@ -94,7 +167,7 @@ function DashboardContent() {
   const searchParams = useSearchParams()
 
   const initialTabParam = searchParams.get('tab') as NavTab | null
-  const validTabs: NavTab[] = ['find', 'post', 'my-rides', 'payments']
+  const validTabs: NavTab[] = ['find', 'post', 'my-rides', 'history', 'payments', 'profile']
   const [activeTab, setActiveTab] = useState<NavTab>(
     initialTabParam && validTabs.includes(initialTabParam) ? initialTabParam : 'find'
   )
@@ -117,8 +190,14 @@ function DashboardContent() {
 
   // Pools & UI states
   const [activePools, setActivePools] = useState<Pool[]>([])
+  const poolFetchGeneration = useRef(0)
   const [poolsLoading, setPoolsLoading] = useState(true)
   const [poolsError, setPoolsError] = useState<string | null>(null)
+  const [rideHistory, setRideHistory] = useState<RideHistoryEntry[]>([])
+  const [historyLoading, setHistoryLoading] = useState(true)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const historyFetchGeneration = useRef(0)
+  const historyLoaded = useRef(false)
   const [joiningPoolId, setJoiningPoolId] = useState<string | null>(null)
   const [vehicleType, setVehicleType] = useState<'AUTO' | 'CAB'>('AUTO')
   const [womenOnly, setWomenOnly] = useState(false)
@@ -184,6 +263,7 @@ function DashboardContent() {
 
   // Fetch active rides identically (never cached)
   const fetchPools = useCallback(async () => {
+    const requestGeneration = ++poolFetchGeneration.current
     try {
       setPoolsError(null)
       const res = await fetch('/api/pools', { cache: 'no-store' })
@@ -191,19 +271,77 @@ function DashboardContent() {
       if (!res.ok) {
         throw new Error(data.error || 'Could not load active rides')
       }
-      if (data.pools) {
+      if (requestGeneration === poolFetchGeneration.current && data.pools) {
         setActivePools(data.pools)
+        if (currentUser?.id) {
+          cacheRidesForUser(
+            currentUser.id,
+            data.pools.filter((pool: Pool) =>
+              pool.leadId === currentUser.id ||
+              pool.members.some((member) => member.userId === currentUser.id)
+            )
+          )
+        }
       }
     } catch (err: unknown) {
-      console.error('Failed to fetch pools:', err)
-      setPoolsError(err instanceof Error ? err.message : 'Failed to load rides')
+      if (requestGeneration === poolFetchGeneration.current) {
+        console.error('Failed to fetch pools:', err)
+        setPoolsError(err instanceof Error ? err.message : 'Failed to load rides')
+      }
     } finally {
-      setPoolsLoading(false)
-      setRefreshing(false)
+      if (requestGeneration === poolFetchGeneration.current) {
+        setPoolsLoading(false)
+        setRefreshing(false)
+      }
     }
-  }, [])
+  }, [currentUser?.id])
 
-  usePoolSync(fetchPools, 3000)
+  const fetchRideHistory = useCallback(async () => {
+    const requestGeneration = ++historyFetchGeneration.current
+    if (!historyLoaded.current) setHistoryLoading(true)
+    try {
+      setHistoryError(null)
+      const res = await fetch('/api/rides/history', { cache: 'no-store' })
+      const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not load ride history')
+      }
+      if (requestGeneration === historyFetchGeneration.current && Array.isArray(data.rides)) {
+        const cachedRides = currentUser?.id ? readCachedRideHistory(currentUser.id) : []
+        const mergedRides = mergeRideHistory(data.rides, cachedRides)
+        setRideHistory(mergedRides)
+        if (currentUser?.id) cacheHistoryEntries(currentUser.id, data.rides)
+        historyLoaded.current = true
+      }
+    } catch (err: unknown) {
+      if (requestGeneration === historyFetchGeneration.current) {
+        console.error('Failed to fetch ride history:', err)
+        setHistoryError(err instanceof Error ? err.message : 'Failed to load ride history')
+        if (currentUser?.id) {
+          setRideHistory((rides) => mergeRideHistory(rides, readCachedRideHistory(currentUser.id)))
+        }
+      }
+    } finally {
+      if (requestGeneration === historyFetchGeneration.current) {
+        setHistoryLoading(false)
+      }
+    }
+  }, [currentUser?.id])
+
+  useEffect(() => {
+    if (!currentUser?.id) return
+    const cachedRides = readCachedRideHistory(currentUser.id)
+    if (cachedRides.length > 0) {
+      setRideHistory((rides) => mergeRideHistory(rides, cachedRides))
+    }
+  }, [currentUser?.id])
+
+  const syncDashboardRides = useCallback(() => {
+    void fetchPools()
+    if (activeTab === 'history' && currentUser) void fetchRideHistory()
+  }, [activeTab, currentUser, fetchPools, fetchRideHistory])
+
+  usePoolSync(syncDashboardRides, 3000)
 
   const handleSelectLocation = (loc: LocationPoint) => {
     if (selectedLocation.id === loc.id && distanceData) return
@@ -260,7 +398,9 @@ function DashboardContent() {
       if (!res.ok) throw new Error(data.error || 'Failed to match or create ride')
 
       if (data.pool?.id) {
+        cachePoolForUser(currentUser.id, data.pool)
         broadcastPoolChange(data.pool.id)
+        await fetchPools()
         router.push(`/pool/${data.pool.id}`)
       }
     } catch (err: unknown) {
@@ -297,6 +437,8 @@ function DashboardContent() {
         }
         throw new Error(data.error || 'Could not join ride')
       }
+      if (data.pool) cachePoolForUser(currentUser.id, data.pool)
+      await fetchPools()
       broadcastPoolChange(pool.id)
       router.push(`/pool/${pool.id}`)
     } catch (err: unknown) {
@@ -549,6 +691,13 @@ function DashboardContent() {
                         <span>Join ride</span>
                       )}
                     </button>
+                    {isMyPool && (
+                      <RideSafetyActions
+                        pool={pool}
+                        parentPhone={currentUser?.parentPhone}
+                        onOpenProfile={() => setActiveTab('profile')}
+                      />
+                    )}
                   </article>
                 )
               })}
@@ -986,7 +1135,7 @@ function DashboardContent() {
                 My rides
               </h1>
               <p className="text-sm text-muted mt-1">
-                Active shared rides you have joined or lead to RVITM.
+                Active rides you have joined or lead, plus your previous ride history.
               </p>
             </div>
             <button
@@ -1010,10 +1159,10 @@ function DashboardContent() {
               </div>
               <div className="space-y-1">
                 <h2 className="text-base font-extrabold text-ink">
-                  No rides yet, post the first one
+                  No active rides
                 </h2>
                 <p className="text-sm text-muted max-w-md mx-auto">
-                  You haven&apos;t joined an active ride pool yet. Browse open rides or start one now.
+                  You haven&apos;t joined an active ride pool yet. Browse open rides or start one now. Your past rides are listed below.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-3">
@@ -1081,15 +1230,200 @@ function DashboardContent() {
                       <span>View details</span>
                       <ChevronRight size={16} />
                     </Link>
+                    <RideSafetyActions
+                      pool={pool}
+                      parentPhone={currentUser?.parentPhone}
+                      onOpenProfile={() => setActiveTab('profile')}
+                    />
                   </article>
                 )
               })}
             </div>
           )}
+
         </div>
       )}
 
-      {/* TAB 4: UPI PAYMENTS */}
+      {/* TAB 4: RIDE HISTORY */}
+      {activeTab === 'history' && (
+        <div className="space-y-6">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+                Ride History
+              </h1>
+              <p className="text-sm text-muted mt-1">
+                Active and past rides you hosted or joined, newest first.
+              </p>
+            </div>
+          </div>
+
+          <section aria-labelledby="ride-history-heading" className="space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="ride-history-heading"
+                  className="text-xl font-extrabold text-ink tracking-tight"
+                >
+                  All rides
+                </h2>
+                <p className="text-sm text-muted mt-1">
+                  Completed, cancelled, active, and past rides.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchRideHistory()}
+                aria-label="Refresh ride history"
+                title="Refresh ride history"
+                className="min-w-[44px] min-h-[44px] rounded-btn border border-line bg-surface hover:bg-subtle text-muted hover:text-ink flex items-center justify-center shadow-card transition-all duration-150 cursor-pointer shrink-0"
+              >
+                <RefreshCw size={16} className={historyLoading ? 'animate-spin text-accent' : ''} />
+              </button>
+            </div>
+
+            {historyError && (
+              <div
+                role="alert"
+                className="bg-danger-bg border border-danger-border text-danger-text rounded-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-card"
+              >
+                <div className="flex items-start gap-2.5 text-sm font-medium">
+                  <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                  <span>{historyError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchRideHistory()}
+                  className="min-h-[44px] px-4 rounded-btn border border-danger-border bg-surface text-danger-text text-xs font-bold hover:bg-subtle transition-all duration-150 shrink-0 cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {historyLoading && rideHistory.length === 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <RideCardSkeleton />
+                <RideCardSkeleton />
+              </div>
+            ) : historyError && rideHistory.length === 0 ? (
+              <p className="bg-surface border border-line rounded-card p-5 text-sm text-muted shadow-card">
+                Ride history could not be loaded and no browser-cached rides are available. Retry to fetch it from the server.
+              </p>
+            ) : rideHistory.length === 0 ? (
+              <div className="bg-surface border border-line rounded-card p-8 text-center shadow-card space-y-3">
+                <div className="w-12 h-12 rounded-card bg-nav-active-bg text-accent mx-auto flex items-center justify-center">
+                  <History size={22} />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-ink">No rides yet</h3>
+                  <p className="text-sm text-muted">
+                    Rides you host or join will appear here.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {rideHistory.map((ride) => {
+                  const member = ride.members.find((item) => item.userId === currentUser?.id)
+                  const status = ride.status.toUpperCase()
+                  const isPast = new Date(ride.expiresAt).getTime() <= Date.now()
+                  const statusLabel = status === 'COMPLETED'
+                    ? 'Completed'
+                    : status === 'CANCELLED'
+                    ? 'Cancelled'
+                    : isPast
+                    ? 'Past'
+                    : status === 'WAITING' || status === 'ACTIVE'
+                    ? 'Active'
+                    : status.charAt(0) + status.slice(1).toLowerCase()
+
+                  return (
+                    <article
+                      key={ride.id}
+                      className="bg-surface border border-line rounded-card p-5 shadow-card flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-bold text-ink">
+                            {ride.hub.name} → {ride.destination.name}
+                          </p>
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-btn shrink-0 ${
+                              status === 'COMPLETED'
+                                ? 'bg-success-bg border border-success-border text-success-text'
+                                : status === 'CANCELLED'
+                                ? 'bg-danger-bg border border-danger-border text-danger-text'
+                                : isPast
+                                ? 'bg-subtle text-muted'
+                                : 'bg-nav-active-bg border border-line text-nav-active-text'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 text-sm text-muted">
+                          <Clock size={15} className="shrink-0" />
+                          <time dateTime={ride.createdAt}>{formatRideDateTime(ride.createdAt)}</time>
+                          <span aria-hidden="true">·</span>
+                          <span>{ride.vehicleType === 'AUTO' ? 'Auto' : 'Cab'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{ride.leadId === currentUser?.id ? 'You hosted' : 'You joined'}</span>
+                        </div>
+
+                        <div className="flex items-start gap-2 text-sm text-muted">
+                          <Users size={15} className="shrink-0 mt-0.5" />
+                          <span>
+                            {ride.members.length > 0
+                              ? ride.members.map((item) => item.user.name).join(', ')
+                              : 'No co-riders recorded'}
+                          </span>
+                        </div>
+
+                        <div className="border-t border-line pt-3 space-y-1 text-sm">
+                          {ride.totalFare !== null ? (
+                            <>
+                              <div className="font-bold text-ink">
+                                Total fare: ₹{ride.totalFare.toFixed(2)}
+                              </div>
+                              <div className="text-muted">
+                                {member?.shareAmt !== null && member?.shareAmt !== undefined
+                                  ? `Your share: ₹${member.shareAmt.toFixed(2)}`
+                                  : 'Your fare share was not recorded'}
+                                {ride.splitType ? ` · ${ride.splitType.toLowerCase()} split` : ''}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="text-muted">Fare split was not recorded</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <Link
+                        href={`/pool/${ride.id}`}
+                        className="w-full min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm flex items-center justify-center gap-1.5 transition-all duration-150"
+                      >
+                        <span>View ride details</span>
+                        <ChevronRight size={16} />
+                      </Link>
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {activeTab === 'profile' && currentUser && (
+        <ProfilePanel
+          currentUser={currentUser}
+          onProfileUpdated={(user) => setCurrentUser(user)}
+        />
+      )}
+
+      {/* TAB 5: UPI PAYMENTS */}
       {activeTab === 'payments' && (
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

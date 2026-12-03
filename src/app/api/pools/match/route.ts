@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { isWithinRadius, haversineDistance } from '@/lib/haversine'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
 import { emitPoolEvent } from '@/lib/poolEvents'
+import { resolveSessionUser } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,22 +17,31 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { hubId, destinationId, vehicleType, womenOnly, userId } = body
+    const { hubId, destinationId, vehicleType, womenOnly } = body
 
-    if (!hubId || !destinationId || !vehicleType || !userId) {
+    if (!hubId || !destinationId || !vehicleType) {
       return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 })
     }
 
-    // 1. Fetch current user and selected hub/destination
+    const sessionUser = await resolveSessionUser(req)
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Please log in to create or join a ride.' }, { status: 401 })
+    }
+
+    // Load the current database profile so matching and safety checks use its saved gender.
     const [user, targetHub, targetDest] = await Promise.all([
-      prisma.user.findUnique({ where: { id: userId } }),
+      prisma.user.findUnique({ where: { id: sessionUser.id } }),
       prisma.hub.findUnique({ where: { id: hubId } }),
       prisma.destination.findUnique({ where: { id: destinationId } })
     ])
 
     if (!user || !targetHub || !targetDest) {
-      return NextResponse.json({ error: 'User, Hub or Destination not found' }, { status: 404 })
+      return NextResponse.json(
+        { error: !user ? 'Your account could not be found. Please sign in again.' : 'Hub or Destination not found' },
+        { status: !user ? 401 : 404 }
+      )
     }
+    const userId = user.id
 
     if (!isValidRvitmEmail(user.email)) {
       return NextResponse.json(
@@ -118,6 +128,11 @@ export async function POST(req: NextRequest) {
         if (!freshPool || freshPool.seatsAvailable <= 0 || freshPool.members.length >= freshPool.maxSeats) {
           throw new Error('Seat was just taken, retry')
         }
+        if (freshPool.members.some((member) => member.userId === userId)) {
+          throw new Error('Already in pool')
+        }
+        const memberUser = await tx.user.findUnique({ where: { id: userId }, select: { id: true } })
+        if (!memberUser) throw new Error('User not found')
 
         await tx.pool.update({
           where: { id: matchingPool.id },
@@ -128,8 +143,8 @@ export async function POST(req: NextRequest) {
 
         await tx.poolMember.create({
           data: {
-            poolId: matchingPool.id,
-            userId,
+            pool: { connect: { id: freshPool.id } },
+            user: { connect: { id: memberUser.id } },
             status: 'JOINED'
           }
         })
@@ -158,6 +173,8 @@ export async function POST(req: NextRequest) {
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000) // 10 minute matching window
 
     const newPool = await prisma.$transaction(async (tx) => {
+      const memberUser = await tx.user.findUnique({ where: { id: userId }, select: { id: true } })
+      if (!memberUser) throw new Error('User not found')
       const created = await tx.pool.create({
         data: {
           hubId,
@@ -174,8 +191,8 @@ export async function POST(req: NextRequest) {
 
       await tx.poolMember.create({
         data: {
-          poolId: created.id,
-          userId,
+          pool: { connect: { id: created.id } },
+          user: { connect: { id: memberUser.id } },
           status: 'JOINED'
         }
       })

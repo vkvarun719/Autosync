@@ -10,7 +10,7 @@
 
 ## ⚡ Deploying the Backend on Render (Render.com)
 
-Render provides dedicated Linux web services with native Node.js support and writable persistent environments.
+Render provides dedicated Linux web services with native Node.js support. Ride data is stored in PostgreSQL, not on the service filesystem.
 
 ### Option 1: 1-Click Blueprint Deploy
 Click the **[Deploy to Render](https://render.com/deploy?repo=https://github.com/vkvarun719/Autosync)** button above. Render reads the included [`render.yaml`](./render.yaml) automatically and provisions:
@@ -19,6 +19,8 @@ Click the **[Deploy to Render](https://render.com/deploy?repo=https://github.com
 - **Build Command:** `npm install && npm run build`
 - **Start Command:** `npm run start` (binds to `0.0.0.0:$PORT`)
 - **Health Check Path:** `/api/hubs`
+
+Set `DATABASE_URL` to a persistent PostgreSQL connection string and `AUTH_SECRET` in the Render service environment before the app is used. Provision a Render PostgreSQL database separately if one is not already available.
 
 ### Option 2: Manual Web Service in your Render Dashboard
 If you are already in the Render Dashboard (`dashboard.render.com`):
@@ -46,7 +48,12 @@ If you are already in the Render Dashboard (`dashboard.render.com`):
 1. Click the **[Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvkvarun719%2FAutosync)** button above.
 2. Select your GitHub account and click **Create**.
 3. Vercel automatically runs `postinstall: prisma generate` and `next build`.
-4. Your application will be live immediately with the bundled, pre-seeded campus transit hubs, drop-off gates, and demo student personas!
+4. Configure the PostgreSQL schema and seed the campus transit hubs and demo student personas before first use (see the database setup note below).
+5. In Vercel **Settings → Environment Variables**, set `AUTH_SECRET` to a long random value and `DATABASE_URL` to your persistent PostgreSQL connection string, then redeploy. Keep both values configured consistently for every environment serving this app.
+
+> **Cross-device data:** Ride pools are fetched from `/api/pools` and refreshed while the dashboard is open. Configure `DATABASE_URL` to a centrally shared, persistent PostgreSQL database for rides and profiles to sync across devices and serverless instances. The browser-side History cache is only a same-browser fallback; it is not a replacement for the database.
+>
+> **Database setup and existing data:** Apply the Prisma schema to the configured PostgreSQL database (`npx prisma db push`) and seed it before first use. Switching the provider from SQLite does not transfer existing SQLite records. Export/import existing production data separately before pointing users at the new database; do not assume the bundled development SQLite file is production history.
 
 ---
 
@@ -59,6 +66,7 @@ If you are already in the Render Dashboard (`dashboard.render.com`):
   - **Rahul Verma** (`EC2021042` - Male, ECE 3rd Year, `rahul@okhdfc`)
   - **Ananya Singh** (`ME2022015` - Female, Mech 2nd Year, `ananya@okaxis`)
 - Safety profile with Roll ID, Gender, Default UPI ID, and Emergency Contact.
+- Editable profile fields for contact and parent/guardian details, plus one-tap call and WhatsApp ride-sharing links.
 
 ### 2. 📍 Geospatial Clustering & Priority Queue Matching
 - Commuters select Pickup Hub, Campus Destination, Vehicle Type (`AUTO` or `CAB`), and optional `Women-Only Pool` filter.
@@ -71,6 +79,9 @@ If you are already in the Render Dashboard (`dashboard.render.com`):
 ### 3. ⏱️ Live Waiting Room & Coordination
 - Interactive Leaflet map with OpenStreetMap tiles displaying pickup hubs, destination route, and active pools.
 - Real-time polling every 3 seconds showing joined co-riders, avatar badges, and remaining seat slots.
+- The dashboard's **History** tab lists active, completed, cancelled, and expired rides hosted or joined by the signed-in user, including co-riders and saved fare shares.
+- History is backed by PostgreSQL and includes a per-user local browser fallback; the **Profile** tab updates contact details and saved gender.
+- Student gender is selected during OTP sign-in and saved to the user profile; women-only pool creation and joining use the saved profile value.
 - Live countdown timer for the 10-minute window.
 - **Quick-Status Chips**: "At Gate 2", "Spotted an auto", "2 mins away", "Boarded auto", "At campus gate".
 - **Simulate Another Student Joining Button**: Add simulated student riders with 1 click for solo testing.
@@ -94,7 +105,7 @@ If you are already in the Render Dashboard (`dashboard.render.com`):
 
 - **Framework**: Next.js 16 (App Router) + TypeScript
 - **Styling**: Tailwind CSS (Haulix Logistics Dark Mode Theme)
-- **Database**: SQLite via Prisma ORM (with Vercel serverless `/tmp` bridge & Render persistent support)
+- **Database**: PostgreSQL via Prisma ORM (`DATABASE_URL`)
 - **Maps**: Leaflet + OpenStreetMap CartoDB Dark Matter tiles (dynamic client import)
 - **Payments**: Dynamic UPI Deep Links + `qrcode.react`
 - **Icons**: `lucide-react`
@@ -108,14 +119,19 @@ If you are already in the Render Dashboard (`dashboard.render.com`):
 npm install
 ```
 
-### 2. Run Database Migrations & Seed (Already bundled in repo)
+### 2. Configure PostgreSQL
+Copy `.env.example` to `.env` and set `DATABASE_URL` to a PostgreSQL database you can write to. Set `AUTH_SECRET` to a long random value for local sessions.
+
+### 3. Apply the schema and seed
 ```bash
 npx prisma generate
 npx prisma db push
 npx prisma db seed
 ```
 
-### 3. Start Local Server
+`db push` provisions the current schema; it does not migrate data from the previous SQLite database. Use an explicit data export/import process if that data must be retained.
+
+### 4. Start Local Server
 ```bash
 npm run dev
 # or for optimized production build:

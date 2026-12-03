@@ -48,7 +48,9 @@ export async function POST(
 
     const result = await prisma.$transaction(async (tx) => {
       const p = await tx.pool.findUnique({ where: { id } })
+      const memberUser = await tx.user.findUnique({ where: { id: simUser.id }, select: { id: true } })
       if (!p || p.seatsAvailable <= 0) throw new Error('Pool full')
+      if (!memberUser) throw new Error('Simulated user not found')
 
       await tx.pool.update({
         where: { id },
@@ -57,8 +59,8 @@ export async function POST(
 
       await tx.poolMember.create({
         data: {
-          poolId: id,
-          userId: simUser.id,
+          pool: { connect: { id: p.id } },
+          user: { connect: { id: memberUser.id } },
           quickStatus: 'At Gate 2',
         },
       })
