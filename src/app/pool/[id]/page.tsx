@@ -76,15 +76,47 @@ export default function PoolWaitingRoomPage() {
   const [sosModalOpen, setSosModalOpen] = useState(false)
 
   useEffect(() => {
-    const userStr = localStorage.getItem('autosync_user')
-    if (!userStr) {
-      router.push('/login')
-      return
+    let active = true
+    const syncSession = async () => {
+      const userStr = localStorage.getItem('autosync_user')
+      if (userStr) {
+        try {
+          const u = JSON.parse(userStr)
+          if (u?.id) setCurrentUser(u)
+        } catch {
+          localStorage.removeItem('autosync_user')
+        }
+      }
+
+      try {
+        const res = await fetch('/api/auth', { cache: 'no-store' })
+        if (!active) return
+        if (res.ok) {
+          const data = await res.json()
+          if (data.authenticated && data.user) {
+            localStorage.setItem('autosync_user', JSON.stringify(data.user))
+            setCurrentUser(data.user)
+            return
+          }
+        }
+        if (res.status === 401) {
+          localStorage.removeItem('autosync_user')
+          localStorage.removeItem('autosync_token')
+          router.push('/login')
+          return
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+
+      if (!localStorage.getItem('autosync_user')) {
+        router.push('/login')
+      }
     }
-    try {
-      setCurrentUser(JSON.parse(userStr))
-    } catch {
-      router.push('/login')
+
+    syncSession()
+    return () => {
+      active = false
     }
   }, [router])
 

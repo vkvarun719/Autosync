@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
 import { emitPoolEvent } from '@/lib/pool-events'
+import { resolveActiveUser } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -52,17 +53,32 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { hubId, destinationId, vehicleType, womenOnly, userId } = body
 
-    if (!hubId || !destinationId || !vehicleType || !userId) {
+    if (!hubId || !destinationId || !vehicleType) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
 
     // Restrict ride sharing to verified RVITM students
-    const user = await prisma.user.findUnique({ where: { id: userId } })
-    if (!user || !isValidRvitmEmail(user.email)) {
+    const user = await resolveActiveUser(req, userId)
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Session expired. Please log in again.' },
+        { status: 401, headers: NO_CACHE_HEADERS }
+      )
+    }
+    if (!isValidRvitmEmail(user.email)) {
       return NextResponse.json(
         { error: 'Only verified RVITM students (e.g. usn.rvitm@rvei.edu.in) can create or join rides.' },
         { status: 403 }
       )
+    }
+    const resolvedUserId = user.id
+
+    const [hub, destination] = await Promise.all([
+      prisma.hub.findUnique({ where: { id: hubId }, select: { id: true } }),
+      prisma.destination.findUnique({ where: { id: destinationId }, select: { id: true } }),
+    ])
+    if (!hub || !destination) {
+      return NextResponse.json({ error: 'Hub or Destination not found' }, { status: 404 })
     }
 
     const maxSeats = vehicleType === 'AUTO' ? 3 : 4
@@ -89,15 +105,15 @@ export async function POST(req: NextRequest) {
 
     if (existing && existing.seatsAvailable > 0) {
       // Check if user already in this pool
-      const alreadyIn = existing.members.find(m => m.userId === userId)
+      const alreadyIn = existing.members.find(m => m.userId === resolvedUserId)
       if (alreadyIn) return NextResponse.json({ pool: existing, joined: false, message: 'Already in this pool' }, { headers: NO_CACHE_HEADERS })
       
       // Join existing pool atomically
       const updated = await prisma.$transaction(async (tx) => {
         const pool = await tx.pool.findUnique({ where: { id: existing.id } })
         if (!pool || pool.seatsAvailable <= 0) throw new Error('Pool full')
-        await tx.pool.update({ where: { id: existing.id }, data: { seatsAvailable: { decrement: 1 }, leadId: pool.leadId || userId } })
-        await tx.poolMember.create({ data: { poolId: existing.id, userId } })
+        await tx.pool.update({ where: { id: existing.id }, data: { seatsAvailable: { decrement: 1 }, leadId: pool.leadId || resolvedUserId } })
+        await tx.poolMember.create({ data: { poolId: existing.id, userId: resolvedUserId } })
         return tx.pool.findUnique({
           where: { id: existing.id },
           include: {
@@ -116,9 +132,9 @@ export async function POST(req: NextRequest) {
     // Create new pool
     const pool = await prisma.$transaction(async (tx) => {
       const newPool = await tx.pool.create({
-        data: { hubId, destinationId, vehicleType, womenOnly: womenOnly ?? false, maxSeats, seatsAvailable: maxSeats - 1, leadId: userId, expiresAt }
+        data: { hubId, destinationId, vehicleType, womenOnly: womenOnly ?? false, maxSeats, seatsAvailable: maxSeats - 1, leadId: resolvedUserId, expiresAt }
       })
-      await tx.poolMember.create({ data: { poolId: newPool.id, userId } })
+      await tx.poolMember.create({ data: { poolId: newPool.id, userId: resolvedUserId } })
       return tx.pool.findUnique({
         where: { id: newPool.id },
         include: {

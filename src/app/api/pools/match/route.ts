@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { isWithinRadius, haversineDistance } from '@/lib/haversine'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
 import { emitPoolEvent } from '@/lib/pool-events'
+import { resolveActiveUser } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -20,20 +21,26 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { hubId, destinationId, vehicleType, womenOnly, userId } = body
 
-    if (!hubId || !destinationId || !vehicleType || !userId) {
+    if (!hubId || !destinationId || !vehicleType) {
       return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 })
     }
 
     // 1. Fetch current user and selected hub/destination
     const [user, targetHub, targetDest] = await Promise.all([
-      prisma.user.findUnique({ where: { id: userId } }),
+      resolveActiveUser(req, userId),
       prisma.hub.findUnique({ where: { id: hubId } }),
       prisma.destination.findUnique({ where: { id: destinationId } })
     ])
 
-    if (!user || !targetHub || !targetDest) {
-      return NextResponse.json({ error: 'User, Hub or Destination not found' }, { status: 404 })
+    if (!user) {
+      return NextResponse.json({ error: 'Session expired. Please log in again.' }, { status: 401 })
     }
+
+    if (!targetHub || !targetDest) {
+      return NextResponse.json({ error: 'Hub or Destination not found' }, { status: 404 })
+    }
+
+    const resolvedUserId = user.id
 
     if (!isValidRvitmEmail(user.email)) {
       return NextResponse.json(
@@ -77,7 +84,7 @@ export async function POST(req: NextRequest) {
     // 3. Filter using Haversine 300m radius geospatial clustering
     const matchingPool = potentialPools.find(pool => {
       // Must not already be in this pool
-      const alreadyMember = pool.members.some(m => m.userId === userId)
+      const alreadyMember = pool.members.some(m => m.userId === resolvedUserId)
       if (alreadyMember) return false
 
       // Check pickup hub proximity (within 300m)
@@ -131,7 +138,7 @@ export async function POST(req: NextRequest) {
         await tx.poolMember.create({
           data: {
             poolId: matchingPool.id,
-            userId,
+            userId: resolvedUserId,
             status: 'JOINED'
           }
         })
@@ -171,7 +178,7 @@ export async function POST(req: NextRequest) {
           womenOnly: womenOnly ?? false,
           maxSeats,
           seatsAvailable: maxSeats - 1,
-          leadId: userId,
+          leadId: resolvedUserId,
           expiresAt,
           status: 'WAITING'
         }
@@ -180,7 +187,7 @@ export async function POST(req: NextRequest) {
       await tx.poolMember.create({
         data: {
           poolId: created.id,
-          userId,
+          userId: resolvedUserId,
           status: 'JOINED'
         }
       })

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { emitPoolEvent } from '@/lib/pool-events'
+import { resolveActiveUser } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -19,7 +20,14 @@ export async function POST(
   try {
     const { id } = await params
     const { userId } = await req.json()
-    if (!userId) return NextResponse.json({ error: 'userId required' }, { status: 400 })
+    const user = await resolveActiveUser(req, userId)
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Session expired. Please log in again.' },
+        { status: 401, headers: NO_CACHE_HEADERS }
+      )
+    }
+    const resolvedUserId = user.id
 
     const result = await prisma.$transaction(async (tx) => {
       const pool = await tx.pool.findUnique({
@@ -31,7 +39,7 @@ export async function POST(
       if (pool.seatsAvailable <= 0) throw new Error('Pool is full')
       if (new Date(pool.expiresAt) < new Date()) throw new Error('Pool has expired')
 
-      const existing = pool.members.find((m) => m.userId === userId)
+      const existing = pool.members.find((m) => m.userId === resolvedUserId)
       if (existing) throw new Error('Already in pool')
 
       await tx.pool.update({
@@ -39,7 +47,7 @@ export async function POST(
         data: { seatsAvailable: { decrement: 1 } },
       })
       await tx.poolMember.create({
-        data: { poolId: id, userId },
+        data: { poolId: id, userId: resolvedUserId },
       })
 
       return tx.pool.findUnique({
