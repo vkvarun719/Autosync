@@ -77,16 +77,9 @@ function LoginForm() {
     return `${mins}:${s < 10 ? '0' : ''}${s}`
   }
 
-  // Client validation preserved identically
   const validateEmail = (val: string): boolean => {
     const clean = val.trim().toLowerCase()
-    return (
-      clean.endsWith('.rvitm@rvei.edu.in') ||
-      clean.endsWith('@rvei.edu.in') ||
-      clean.endsWith('@rvitm.edu.in') ||
-      clean.endsWith('@gmail.com') ||
-      clean === 'vkvarun719@gmail.com'
-    )
+    return /^rvit25bai[a-z0-9]{3}\.rvitm@rvei\.edu\.in$/.test(clean)
   }
 
   const handleSendOtp = async (e?: React.FormEvent) => {
