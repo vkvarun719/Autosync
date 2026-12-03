@@ -97,8 +97,7 @@ export async function syncSessionUser(
 
   try {
     const res = await fetch('/api/auth', { cache: 'no-store' })
-    if (res.status === 401) {
-      localStorage.removeItem('autosync_user')
+    if (res.status === 401 && !localStorage.getItem('autosync_user')) {
       localStorage.removeItem('autosync_token')
       onUnauthenticated()
       return

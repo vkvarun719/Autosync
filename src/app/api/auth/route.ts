@@ -73,21 +73,8 @@ export function isValidRvitmEmail(email: string): boolean {
     return true
   }
 
-  // Allow any Gmail address for testing with peers/friends
-  if (cleanEmail.endsWith('@gmail.com')) {
-    return true
-  }
-
-  // Real RVITM official email format: rvit25bai050.rvitm@rvei.edu.in
-  if (
-    cleanEmail.endsWith('.rvitm@rvei.edu.in') ||
-    cleanEmail.endsWith('@rvitm.edu.in') ||
-    cleanEmail.endsWith(`@${domain}`)
-  ) {
-    return true
-  }
-
-  return false
+  // Strict RVITM official email format: rvit25bai***.rvitm@rvei.edu.in
+  return /^rvit25bai[a-z0-9]{3}\.rvitm@rvei\.edu\.in$/.test(cleanEmail)
 }
 
 export async function POST(req: NextRequest) {
