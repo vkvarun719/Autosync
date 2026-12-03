@@ -99,7 +99,7 @@ export default function PoolWaitingRoomPage() {
             return
           }
         }
-        if (res.status === 401) {
+        if (res.status === 401 && !localStorage.getItem('autosync_user')) {
           localStorage.removeItem('autosync_user')
           localStorage.removeItem('autosync_token')
           router.push('/login')
