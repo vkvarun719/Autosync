@@ -158,7 +158,7 @@ function DashboardContent() {
             return
           }
         }
-        if (res.status === 401) {
+        if (res.status === 401 && !localStorage.getItem('autosync_user')) {
           localStorage.removeItem('autosync_user')
           localStorage.removeItem('autosync_token')
           router.push('/login')
@@ -299,7 +299,7 @@ function DashboardContent() {
       })
 
       const data = await res.json()
-      if (res.status === 401) {
+      if (res.status === 401 && !localStorage.getItem('autosync_user')) {
         localStorage.removeItem('autosync_user')
         localStorage.removeItem('autosync_token')
         router.push('/login')
@@ -340,7 +340,7 @@ function DashboardContent() {
         body: JSON.stringify({ userId: currentUser.id })
       })
       const data = await res.json()
-      if (res.status === 401) {
+      if (res.status === 401 && !localStorage.getItem('autosync_user')) {
         localStorage.removeItem('autosync_user')
         localStorage.removeItem('autosync_token')
         router.push('/login')
