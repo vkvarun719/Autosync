@@ -56,7 +56,6 @@ function LoginForm() {
 
   const [step, setStep] = useState<'EMAIL' | 'OTP'>('EMAIL')
   const [email, setEmail] = useState('')
-  const [gender, setGender] = useState('')
   const [otp, setOtp] = useState('')
   const [devOtp, setDevOtp] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -80,14 +79,10 @@ function LoginForm() {
     return `${mins}:${s < 10 ? '0' : ''}${s}`
   }
 
-  // Client validation preserved identically
   const validateEmail = (val: string): boolean => {
     const clean = val.trim().toLowerCase()
     return (
-      clean.endsWith('.rvitm@rvei.edu.in') ||
-      clean.endsWith('@rvei.edu.in') ||
-      clean.endsWith('@rvitm.edu.in') ||
-      clean.endsWith('@gmail.com') ||
+      /^rvit25bai[a-z0-9]{3}\.rvitm@rvei\.edu\.in$/.test(clean) ||
       clean === 'vkvarun719@gmail.com'
     )
   }
@@ -107,11 +102,6 @@ function LoginForm() {
 
     if (!validateEmail(cleanEmail)) {
       setErrorMessage('Only official RVITM student emails (e.g. rvit25bai050.rvitm@rvei.edu.in) are accepted.')
-      return
-    }
-
-    if (!gender) {
-      setErrorMessage('Please select your gender before continuing.')
       return
     }
 
@@ -165,8 +155,7 @@ function LoginForm() {
         body: JSON.stringify({
           action: 'verify-otp',
           email: email.trim().toLowerCase(),
-          otp: cleanOtp,
-          gender
+          otp: cleanOtp
         })
       })
 
@@ -294,27 +283,6 @@ function LoginForm() {
             </div>
             <p className="text-xs text-muted mt-1.5">
               We&apos;ll send a 6-digit one-time verification code to confirm your student ID.
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="student-gender" className="block text-xs font-bold text-ink mb-1.5">
-              Gender
-            </label>
-            <select
-              id="student-gender"
-              required
-              value={gender}
-              onChange={(e) => setGender(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-btn border border-line-strong bg-surface text-ink text-sm font-medium transition-all duration-150"
-            >
-              <option value="" disabled>Select your gender</option>
-              <option value="FEMALE">Female</option>
-              <option value="MALE">Male</option>
-              <option value="OTHER">Other</option>
-            </select>
-            <p className="text-xs text-muted mt-1.5">
-              This profile choice is used to apply women-only ride matching.
             </p>
           </div>
 
@@ -483,8 +451,20 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="min-h-screen bg-page text-ink grid grid-cols-1 lg:grid-cols-12">
-      <div className="order-2 min-w-0 lg:order-1 lg:col-span-7 lg:h-screen lg:overflow-y-auto">
+    <div className="min-h-screen bg-page text-ink flex flex-col">
+      <header className="w-full border-b border-line bg-surface/95">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-[68px] flex items-center justify-between gap-4">
+          <Link href="/" className="inline-flex items-center min-h-[44px]">
+            <AutoSyncLogo size={32} />
+          </Link>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-accent text-accent-contrast text-xs font-bold shadow-card">
+            <ShieldCheck size={14} />
+            <span>RVITM Campus</span>
+          </span>
+        </div>
+      </header>
+
+      <div className="hidden">
       {/* Top Sticky Navbar */}
       <header className="w-full border-b border-line sticky top-0 z-40 bg-surface/95 backdrop-blur-sm">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-[68px] flex items-center justify-between gap-4">
@@ -828,9 +808,9 @@ export default function LoginPage() {
 
       <aside
         id="login-card"
-        className="order-1 lg:order-2 lg:col-span-5 lg:sticky lg:top-0 lg:h-screen flex items-center justify-center p-4 sm:p-8 bg-page border-t lg:border-t-0 lg:border-l border-line"
+        className="w-full flex-1 min-h-[calc(100vh-68px)] flex items-start justify-center p-4 sm:p-8 bg-page"
       >
-        <div className="w-full max-w-md">
+        <div className="my-auto w-full max-w-md">
           <Suspense
             fallback={
               <div className="w-full bg-surface border border-line rounded-card p-8 shadow-card space-y-4 animate-pulse">

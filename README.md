@@ -20,7 +20,7 @@ Click the **[Deploy to Render](https://render.com/deploy?repo=https://github.com
 - **Start Command:** `npm run start` (binds to `0.0.0.0:$PORT`)
 - **Health Check Path:** `/api/hubs`
 
-Set `DATABASE_URL` to a persistent PostgreSQL connection string and `AUTH_SECRET` in the Render service environment before the app is used. Provision a Render PostgreSQL database separately if one is not already available.
+Set `DATABASE_URL` and `DIRECT_URL` to PostgreSQL connection strings and `AUTH_SECRET` in the Render service environment before the app is used. Provision a Render PostgreSQL database separately if one is not already available. For Supabase, use the transaction pooler URL with `?pgbouncer=true` for `DATABASE_URL`, and a direct or session-pooler connection for `DIRECT_URL`.
 
 ### Option 2: Manual Web Service in your Render Dashboard
 If you are already in the Render Dashboard (`dashboard.render.com`):
@@ -49,7 +49,7 @@ If you are already in the Render Dashboard (`dashboard.render.com`):
 2. Select your GitHub account and click **Create**.
 3. Vercel automatically runs `postinstall: prisma generate` and `next build`.
 4. Configure the PostgreSQL schema and seed the campus transit hubs and demo student personas before first use (see the database setup note below).
-5. In Vercel **Settings → Environment Variables**, set `AUTH_SECRET` to a long random value and `DATABASE_URL` to your persistent PostgreSQL connection string, then redeploy. Keep both values configured consistently for every environment serving this app.
+5. In Vercel **Settings → Environment Variables**, set `AUTH_SECRET` to a long random value, `DATABASE_URL` to your pooled PostgreSQL connection string, and `DIRECT_URL` to a direct or session-pooler connection string, then redeploy. For Supabase, add `?pgbouncer=true` to the transaction-pooler `DATABASE_URL`. Keep these values configured consistently for every environment serving this app.
 
 > **Cross-device data:** Ride pools are fetched from `/api/pools` and refreshed while the dashboard is open. Configure `DATABASE_URL` to a centrally shared, persistent PostgreSQL database for rides and profiles to sync across devices and serverless instances. The browser-side History cache is only a same-browser fallback; it is not a replacement for the database.
 >
@@ -120,7 +120,7 @@ npm install
 ```
 
 ### 2. Configure PostgreSQL
-Copy `.env.example` to `.env` and set `DATABASE_URL` to a PostgreSQL database you can write to. Set `AUTH_SECRET` to a long random value for local sessions.
+Copy `.env.example` to `.env` and set both `DATABASE_URL` and `DIRECT_URL` to PostgreSQL connection strings. For Supabase, use its transaction pooler with `?pgbouncer=true` for `DATABASE_URL`, and a direct or session-pooler connection for `DIRECT_URL`. Set `AUTH_SECRET` to a long random value for local sessions.
 
 ### 3. Apply the schema and seed
 ```bash

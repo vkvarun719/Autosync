@@ -201,6 +201,7 @@ function DashboardContent() {
   const [joiningPoolId, setJoiningPoolId] = useState<string | null>(null)
   const [vehicleType, setVehicleType] = useState<'AUTO' | 'CAB'>('AUTO')
   const [womenOnly, setWomenOnly] = useState(false)
+  const canRequestWomenOnly = currentUser?.gender === 'FEMALE'
   const [matchingLoading, setMatchingLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [alertMsg, setAlertMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null)
@@ -227,6 +228,10 @@ function DashboardContent() {
       active = false
     }
   }, [router])
+
+  useEffect(() => {
+    if (!canRequestWomenOnly) setWomenOnly(false)
+  }, [canRequestWomenOnly])
 
   // Fetch Distance Matrix to RVITM identically
   const fetchDistance = useCallback(async (location: LocationPoint) => {
@@ -367,27 +372,19 @@ function DashboardContent() {
     setAlertMsg(null)
 
     try {
-      const hubsRes = await fetch('/api/hubs', { cache: 'no-store' })
-      const hubsData = await hubsRes.json()
-      const matchingHub =
-        hubsData.hubs?.find(
-          (h: any) =>
-            h.id === selectedLocation.id ||
-            h.name.toLowerCase().includes(selectedLocation.name.toLowerCase().slice(0, 5))
-        ) || hubsData.hubs?.[0]
-
-      const dest = hubsData.destinations?.[0]
-
-      if (!matchingHub || !dest) {
-        throw new Error('Hub configuration missing in database')
-      }
-
       const res = await fetch('/api/pools/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          hubId: matchingHub.id,
-          destinationId: dest.id,
+          hubId: selectedLocation.id,
+          hubName: selectedLocation.name,
+          hubLat: selectedLocation.lat,
+          hubLng: selectedLocation.lng,
+          hubType: selectedLocation.type,
+          destinationId: DESTINATION_RVITM.id,
+          destinationName: DESTINATION_RVITM.name,
+          destinationLat: DESTINATION_RVITM.lat,
+          destinationLng: DESTINATION_RVITM.lng,
           vehicleType,
           womenOnly,
           userId: currentUser.id
@@ -1012,8 +1009,12 @@ function DashboardContent() {
                   type="button"
                   role="switch"
                   aria-checked={womenOnly}
+                  aria-disabled={!canRequestWomenOnly}
+                  disabled={!canRequestWomenOnly}
                   onClick={() => setWomenOnly(!womenOnly)}
-                  className={`w-full min-h-[56px] p-3.5 rounded-btn border text-left transition-all duration-150 flex items-center justify-between cursor-pointer ${
+                  className={`w-full min-h-[56px] p-3.5 rounded-btn border text-left transition-all duration-150 flex items-center justify-between ${
+                    canRequestWomenOnly ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+                  } ${
                     womenOnly
                       ? 'border-women-border bg-women-bg'
                       : 'border-line bg-page hover:bg-subtle'
@@ -1032,7 +1033,9 @@ function DashboardContent() {
                         Women-only ride
                       </div>
                       <div className="text-xs text-muted">
-                        Match with RVITM female riders only
+                        {canRequestWomenOnly
+                          ? 'Match with RVITM female riders only'
+                          : 'Set your gender to Female in your Profile tab to enable this option.'}
                       </div>
                     </div>
                   </div>
@@ -1419,7 +1422,10 @@ function DashboardContent() {
       {activeTab === 'profile' && currentUser && (
         <ProfilePanel
           currentUser={currentUser}
-          onProfileUpdated={(user) => setCurrentUser(user)}
+          onProfileUpdated={(user) => {
+            setCurrentUser(user)
+            if (user.gender !== 'FEMALE') setWomenOnly(false)
+          }}
         />
       )}
 

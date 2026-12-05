@@ -8,44 +8,51 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  const hubId = searchParams.get('hubId')
-  const destinationId = searchParams.get('destinationId')
-  const vehicleType = searchParams.get('vehicleType')
-  const womenOnly = searchParams.get('womenOnly') === 'true'
+  try {
+    const { searchParams } = new URL(req.url)
+    const hubId = searchParams.get('hubId')
+    const destinationId = searchParams.get('destinationId')
+    const vehicleType = searchParams.get('vehicleType')
+    const womenOnly = searchParams.get('womenOnly') === 'true'
 
-  const where: Record<string, unknown> = {
-    status: 'WAITING',
-    expiresAt: { gt: new Date() }
-  }
-  if (hubId) where.hubId = hubId
-  if (destinationId) where.destinationId = destinationId
-  if (vehicleType) where.vehicleType = vehicleType
-  if (womenOnly) where.womenOnly = true
-
-  const pools = await prisma.pool.findMany({
-    where,
-    include: {
-      hub: true,
-      destination: true,
-      lead: { select: { id: true, name: true, email: true, gender: true } },
-      members: {
-        include: {
-          user: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } }
-        }
-      }
-    },
-    orderBy: { createdAt: 'asc' }
-  })
-
-  return NextResponse.json(
-    { pools },
-    {
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-      },
+    const where: Record<string, unknown> = {
+      status: 'WAITING',
+      expiresAt: { gt: new Date() }
     }
-  )
+    if (hubId) where.hubId = hubId
+    if (destinationId) where.destinationId = destinationId
+    if (vehicleType) where.vehicleType = vehicleType
+    if (womenOnly) where.womenOnly = true
+
+    const pools = await prisma.pool.findMany({
+      where,
+      include: {
+        hub: true,
+        destination: true,
+        lead: { select: { id: true, name: true, email: true, gender: true } },
+        members: {
+          include: {
+            user: { select: { id: true, name: true, email: true, gender: true, defaultUpiId: true } }
+          }
+        }
+      },
+      orderBy: { createdAt: 'asc' }
+    })
+
+    return NextResponse.json(
+      { pools },
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
+      }
+    )
+  } catch {
+    return NextResponse.json(
+      { error: 'Active rides are temporarily unavailable. Check the database connection and try again.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    )
+  }
 }
 
 export async function POST(req: NextRequest) {

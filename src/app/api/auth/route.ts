@@ -8,6 +8,113 @@ export const runtime = 'nodejs'
 
 const OTP_CHALLENGE_COOKIE = 'autosync_otp_challenge'
 
+function redactDatabaseUrls(value: string): string {
+  return value.replace(/\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?):\/\/\S+/gi, '[database URL redacted]')
+}
+
+function redactSensitiveValues(value: string): string {
+  return ['SMTP_PASS', 'AUTH_SECRET', 'JWT_SECRET', 'RESEND_API_KEY']
+    .map((name) => process.env[name])
+    .filter((secret): secret is string => Boolean(secret))
+    .reduce((message, secret) => message.split(secret).join('[secret redacted]'), value)
+}
+
+function getAuthErrorDetails(error: unknown): { code?: string; message: string } {
+  const code =
+    error && typeof error === 'object'
+      ? 'code' in error && typeof error.code === 'string'
+        ? error.code
+        : 'errorCode' in error && typeof error.errorCode === 'string'
+          ? error.errorCode
+          : undefined
+      : undefined
+  const message = error instanceof Error ? error.message : 'Server error'
+
+  return {
+    ...(code ? { code } : {}),
+    message: redactSensitiveValues(redactDatabaseUrls(message)),
+  }
+}
+
+function getDatabaseConfigurationError(): { error: string; status: number } {
+  const location = process.env.NODE_ENV === 'production'
+    ? 'the deployment environment'
+    : 'the local .env file or server environment'
+  return {
+    error: `Database is not configured. Set DATABASE_URL in ${location} and restart the server.`,
+    status: 503,
+  }
+}
+
+function getAuthErrorResponse(error: unknown): { error: string; status: number } {
+  const prismaCode = getAuthErrorDetails(error).code ?? ''
+
+  if (!process.env.DATABASE_URL?.trim()) {
+    return getDatabaseConfigurationError()
+  }
+
+  if (prismaCode === 'P2021' || prismaCode === 'P2022') {
+    return {
+      error: 'The database schema is out of date. Run npx prisma db push and redeploy the application.',
+      status: 500,
+    }
+  }
+
+  if (prismaCode === 'P1000') {
+    return {
+      error: 'The database rejected the configured credentials. Check the username and password in DATABASE_URL.',
+      status: 503,
+    }
+  }
+
+  if (prismaCode === 'P1013') {
+    return {
+      error: 'DATABASE_URL is invalid. Check its PostgreSQL format and URL-encode special characters.',
+      status: 500,
+    }
+  }
+
+  if (['P1001', 'P1002', 'P1017'].includes(prismaCode)) {
+    return {
+      error: 'The authentication database is unavailable. Check DATABASE_URL and the database connection.',
+      status: 503,
+    }
+  }
+
+  if (
+    process.env.NODE_ENV === 'production' &&
+    !process.env.AUTH_SECRET?.trim() &&
+    error instanceof Error &&
+    error.message.includes('AUTH_SECRET must be configured')
+  ) {
+    return {
+      error: 'Server authentication is not configured. Set AUTH_SECRET in the deployment environment.',
+      status: 500,
+    }
+  }
+
+  return {
+    error: 'Authentication failed because of a server error. Check the server logs for details.',
+    status: 500,
+  }
+}
+
+function logAuthError(context: string, error: unknown): void {
+  console.error(`[Auth] ${context}`, {
+    ...(error instanceof Error ? { name: error.name } : {}),
+    ...getAuthErrorDetails(error),
+    ...(error instanceof Error && error.stack
+      ? {
+          stack: error.stack
+            .split('\n')
+            .slice(0, 4)
+            .map(redactDatabaseUrls)
+            .join('\n'),
+        }
+      : {}),
+  })
+}
+
 function getAllowedDomain(): string {
   return (process.env.ALLOWED_EMAIL_DOMAIN || 'rvei.edu.in').toLowerCase().trim()
 }
@@ -89,8 +196,16 @@ export async function POST(req: NextRequest) {
       (action === 'verify-otp' || action === 'demo-login')
     ) {
       return NextResponse.json(
-        { error: 'Server auth is not configured. Set AUTH_SECRET in the deployment environment.' },
+        { error: 'Server authentication is not configured. Set AUTH_SECRET in the deployment environment.' },
         { status: 500 }
+      )
+    }
+
+    if (action !== 'logout' && !process.env.DATABASE_URL?.trim()) {
+      const configurationError = getDatabaseConfigurationError()
+      return NextResponse.json(
+        { error: configurationError.error },
+        { status: configurationError.status }
       )
     }
 
@@ -144,6 +259,14 @@ export async function POST(req: NextRequest) {
       const challengeToken = createOtpChallengeToken(cleanEmail, generatedOtp, expiresAtMs)
 
       if (!hasSmtp) {
+        if (process.env.NODE_ENV === 'production') {
+          await prisma.otpVerification.delete({ where: { id: otpRecord.id } }).catch(() => {})
+          return NextResponse.json(
+            { error: 'Email delivery is not configured on the server.' },
+            { status: 503 }
+          )
+        }
+
         console.log(`[DEMO OTP FALLBACK] SMTP_USER/SMTP_PASS missing — OTP for ${cleanEmail}: ${generatedOtp}`)
         const response = NextResponse.json({
           success: true,
@@ -173,8 +296,11 @@ export async function POST(req: NextRequest) {
       if (!dispatch.success) {
         await prisma.otpVerification.delete({ where: { id: otpRecord.id } }).catch(() => {})
         return NextResponse.json(
-          { error: dispatch.error || 'Failed to dispatch email. Please verify the address and try again.' },
-          { status: 500 }
+          {
+            error: dispatch.error || 'Failed to dispatch email. Please verify the address and try again.',
+            provider: dispatch.provider,
+          },
+          { status: 502 }
         )
       }
 
@@ -198,19 +324,15 @@ export async function POST(req: NextRequest) {
 
     // 2. Verify OTP Action & Session Creation
     if (action === 'verify-otp') {
-      if (!email || !otp || !body.gender) {
+      if (!email || !otp) {
         return NextResponse.json(
-          { error: 'Email, gender, and 6-digit OTP are required.' },
+          { error: 'Email and 6-digit OTP are required.' },
           { status: 400 }
         )
       }
 
       const cleanEmail = email.toLowerCase().trim()
       const cleanOtp = otp.toString().trim()
-      const gender = typeof body.gender === 'string' ? body.gender.toUpperCase() : ''
-      if (!['FEMALE', 'MALE', 'OTHER'].includes(gender)) {
-        return NextResponse.json({ error: 'Please select a valid gender.' }, { status: 400 })
-      }
 
       if (!isValidRvitmEmail(cleanEmail)) {
         return NextResponse.json(
@@ -259,11 +381,10 @@ export async function POST(req: NextRequest) {
           email: cleanEmail,
           name: formattedName,
           rollId: rollId || '1RVITM',
-          gender,
           collegeName: 'R V Institute of Technology and Management',
           defaultUpiId: `${prefix.replace(/\./g, '')}@okhdfc`,
         },
-        update: { gender },
+        update: {},
       })
 
       // Create cryptographically secure session token
@@ -385,8 +506,18 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error) {
-    console.error('Auth error:', error)
-    return NextResponse.json({ error: 'Server authentication error' }, { status: 500 })
+    logAuthError('Request failed', error)
+    const response = getAuthErrorResponse(error)
+    const details = getAuthErrorDetails(error)
+    return NextResponse.json(
+      {
+        error: details.message || 'Server error',
+        diagnostic: response.error,
+        details: details.message,
+        ...(details.code ? { code: details.code } : {}),
+      },
+      { status: response.status }
+    )
   }
 }
 
@@ -410,7 +541,19 @@ export async function GET(req: NextRequest) {
       }
     )
   } catch (error) {
-    console.error('Session error:', error)
-    return NextResponse.json({ authenticated: false, user: null }, { status: 500 })
+    logAuthError('Session lookup failed', error)
+    const response = getAuthErrorResponse(error)
+    const details = getAuthErrorDetails(error)
+    return NextResponse.json(
+      {
+        authenticated: false,
+        user: null,
+        error: details.message || 'Server error',
+        diagnostic: response.error,
+        details: details.message,
+        ...(details.code ? { code: details.code } : {}),
+      },
+      { status: response.status }
+    )
   }
 }

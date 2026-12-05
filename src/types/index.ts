@@ -3,7 +3,7 @@ export interface User {
   email: string
   name: string
   rollId: string
-  gender: string
+  gender: string | null
   phone?: string | null
   parentName?: string | null
   parentPhone?: string | null

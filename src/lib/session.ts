@@ -7,7 +7,7 @@ export interface SessionUser {
   name: string
   email: string
   rollId: string
-  gender: string
+  gender: string | null
   phone: string | null
   parentName: string | null
   parentPhone: string | null

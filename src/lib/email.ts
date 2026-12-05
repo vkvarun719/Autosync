@@ -65,6 +65,14 @@ export async function sendOtpEmail({ toEmail, otp }: SendOtpParams): Promise<{ s
 
   const smtpUser = process.env.SMTP_USER?.trim()
   const smtpPass = process.env.SMTP_PASS?.replace(/\s+/g, '').trim()
+  const configuredHost = process.env.SMTP_HOST?.trim()
+  const normalizedHost = configuredHost?.replace(/^https?:\/\//i, '').split('/')[0]
+  const smtpHost = !normalizedHost || normalizedHost.toLowerCase() === 'gmail.com'
+    ? 'smtp.gmail.com'
+    : normalizedHost
+  const configuredPort = process.env.SMTP_PORT?.trim()
+  const smtpPort = configuredPort ? Number(configuredPort) : 465
+  const smtpFrom = process.env.SMTP_FROM?.trim() || (smtpUser ? `AutoSync RVITM <${smtpUser}>` : '')
   const resendApiKey = process.env.RESEND_API_KEY?.trim()
 
   let smtpError: string | undefined
@@ -73,10 +81,14 @@ export async function sendOtpEmail({ toEmail, otp }: SendOtpParams): Promise<{ s
   // 1. Try Nodemailer Gmail SMTP if configured (Sends directly to ANY target email)
   if (smtpUser && smtpPass) {
     try {
+      if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+        throw new Error('SMTP_PORT must be a valid port number.')
+      }
+
       const transporter = nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 465,
-        secure: true,
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
         connectionTimeout: 8000,
         greetingTimeout: 8000,
         socketTimeout: 12000,
@@ -87,7 +99,7 @@ export async function sendOtpEmail({ toEmail, otp }: SendOtpParams): Promise<{ s
       })
 
       const info = await transporter.sendMail({
-        from: `AutoSync RVITM <${smtpUser}>`,
+        from: smtpFrom,
         replyTo: smtpUser,
         to: cleanEmail,
         subject,
@@ -102,6 +114,7 @@ export async function sendOtpEmail({ toEmail, otp }: SendOtpParams): Promise<{ s
       return { success: true, provider: 'smtp' }
     } catch (err: unknown) {
       smtpError = err instanceof Error ? err.message : 'SMTP dispatch failed'
+      if (smtpPass) smtpError = smtpError.split(smtpPass).join('[redacted]')
       console.error('[SMTP Email Error]:', smtpError)
     }
   }

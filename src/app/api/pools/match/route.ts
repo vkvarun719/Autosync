@@ -4,6 +4,7 @@ import { isWithinRadius, haversineDistance } from '@/lib/haversine'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
 import { emitPoolEvent } from '@/lib/poolEvents'
 import { resolveSessionUser } from '@/lib/session'
+import { ensurePickupHubs } from '@/lib/hubs'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,11 +18,34 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { hubId, destinationId, vehicleType, womenOnly } = body
+    const {
+      hubId,
+      hubName,
+      hubLat,
+      hubLng,
+      hubType,
+      destinationId,
+      destinationName,
+      destinationLat,
+      destinationLng,
+      vehicleType,
+      womenOnly
+    } = body
 
-    if (!hubId || !destinationId || !vehicleType) {
+    if (
+      typeof hubId !== 'string' ||
+      !hubId ||
+      typeof destinationId !== 'string' ||
+      !destinationId ||
+      typeof vehicleType !== 'string' ||
+      !vehicleType
+    ) {
       return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 })
     }
+    if (womenOnly !== undefined && typeof womenOnly !== 'boolean') {
+      return NextResponse.json({ error: 'Women-only ride selection must be a boolean' }, { status: 400 })
+    }
+    const womenOnlyRide = womenOnly === true
 
     const sessionUser = await resolveSessionUser(req)
     if (!sessionUser) {
@@ -29,16 +53,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Load the current database profile so matching and safety checks use its saved gender.
-    const [user, targetHub, targetDest] = await Promise.all([
-      prisma.user.findUnique({ where: { id: sessionUser.id } }),
-      prisma.hub.findUnique({ where: { id: hubId } }),
-      prisma.destination.findUnique({ where: { id: destinationId } })
-    ])
-
-    if (!user || !targetHub || !targetDest) {
+    const user = await prisma.user.findUnique({ where: { id: sessionUser.id } })
+    if (!user) {
       return NextResponse.json(
-        { error: !user ? 'Your account could not be found. Please sign in again.' : 'Hub or Destination not found' },
-        { status: !user ? 401 : 404 }
+        { error: 'Your account could not be found. Please sign in again.' },
+        { status: 401 }
       )
     }
     const userId = user.id
@@ -50,8 +69,66 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    if (womenOnly && user.gender !== 'FEMALE') {
+    if (womenOnlyRide && user.gender !== 'FEMALE') {
       return NextResponse.json({ error: 'Women-only pool is restricted to female riders' }, { status: 403 })
+    }
+
+    const resolvedHubId = (await ensurePickupHubs(hubId)) ?? hubId
+    let targetHub = await prisma.hub.findUnique({ where: { id: resolvedHubId } })
+    if (!targetHub) {
+      if (
+        typeof hubName !== 'string' ||
+        typeof hubLat !== 'number' ||
+        !Number.isFinite(hubLat) ||
+        typeof hubLng !== 'number' ||
+        !Number.isFinite(hubLng) ||
+        typeof hubType !== 'string'
+      ) {
+        return NextResponse.json({ error: 'Pickup stop details are invalid.' }, { status: 400 })
+      }
+      targetHub = await prisma.hub.upsert({
+        where: { id: resolvedHubId },
+        create: {
+          id: resolvedHubId,
+          name: hubName,
+          lat: hubLat,
+          lng: hubLng,
+          type: hubType
+        },
+        update: {
+          name: hubName,
+          lat: hubLat,
+          lng: hubLng,
+          type: hubType
+        }
+      })
+    }
+
+    let targetDest = await prisma.destination.findUnique({ where: { id: destinationId } })
+    if (!targetDest) {
+      if (
+        typeof destinationName !== 'string' ||
+        typeof destinationLat !== 'number' ||
+        !Number.isFinite(destinationLat) ||
+        typeof destinationLng !== 'number' ||
+        !Number.isFinite(destinationLng)
+      ) {
+        return NextResponse.json({ error: 'Destination details are invalid.' }, { status: 400 })
+      }
+      targetDest = await prisma.destination.upsert({
+        where: { id: destinationId },
+        create: {
+          id: destinationId,
+          name: destinationName,
+          lat: destinationLat,
+          lng: destinationLng
+        },
+        update: {
+          name: destinationName,
+          lat: destinationLat,
+          lng: destinationLng
+        }
+      })
     }
 
     const maxSeats = vehicleType === 'AUTO' ? 3 : 4
@@ -64,7 +141,7 @@ export async function POST(req: NextRequest) {
         status: 'WAITING',
         expiresAt: { gt: now },
         seatsAvailable: { gt: 0 },
-        ...(womenOnly ? { womenOnly: true } : {})
+        womenOnly: womenOnlyRide
       },
       include: {
         hub: true,
@@ -109,7 +186,7 @@ export async function POST(req: NextRequest) {
       if (destDistance > 1000) return false
 
       // Check Women-Only compatibility
-      if (pool.womenOnly && user.gender !== 'FEMALE') return false
+      if (pool.womenOnly !== womenOnlyRide) return false
 
       // RTO capacity check
       if (pool.members.length >= pool.maxSeats) return false
@@ -125,7 +202,12 @@ export async function POST(req: NextRequest) {
           include: { members: true }
         })
 
-        if (!freshPool || freshPool.seatsAvailable <= 0 || freshPool.members.length >= freshPool.maxSeats) {
+        if (
+          !freshPool ||
+          freshPool.womenOnly !== womenOnlyRide ||
+          freshPool.seatsAvailable <= 0 ||
+          freshPool.members.length >= freshPool.maxSeats
+        ) {
           throw new Error('Seat was just taken, retry')
         }
         if (freshPool.members.some((member) => member.userId === userId)) {
@@ -177,10 +259,10 @@ export async function POST(req: NextRequest) {
       if (!memberUser) throw new Error('User not found')
       const created = await tx.pool.create({
         data: {
-          hubId,
+          hubId: resolvedHubId,
           destinationId,
           vehicleType,
-          womenOnly: womenOnly ?? false,
+          womenOnly: womenOnlyRide,
           maxSeats,
           seatsAvailable: maxSeats - 1,
           leadId: userId,
