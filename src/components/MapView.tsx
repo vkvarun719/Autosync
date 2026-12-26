@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import type { Hub, Destination, Pool } from '@/types'
@@ -51,6 +51,42 @@ const createCustomIcon = (symbol: string, isHub: boolean = true) => {
   })
 }
 
+const pickupPinIcon = L.divIcon({
+  className: 'autosync-pickup-pin',
+  html: `
+    <span class="autosync-pickup-halo"></span>
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="15" fill="#10B981" stroke="#FFFFFF" stroke-width="4" />
+      <circle cx="20" cy="20" r="5" fill="#FFFFFF" />
+    </svg>
+  `,
+  iconSize: [40, 40],
+  iconAnchor: [20, 20],
+  popupAnchor: [0, -20],
+})
+
+const destinationPinIcon = L.divIcon({
+  className: 'autosync-destination-pin',
+  html: `
+    <span class="autosync-destination-label">Campus Gate</span>
+    <svg viewBox="0 0 44 52" aria-hidden="true">
+      <path d="M22 50C18.5 43.8 4 29 4 19.5a18 18 0 1 1 36 0C40 29 25.5 43.8 22 50Z" fill="#DC2626" stroke="#FFFFFF" stroke-width="2.5" />
+      <path d="M14 26V17l8-5 8 5v9h-5v-6h-6v6h-5Z" fill="#FFFFFF" />
+      <path d="M12 27h20" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
+    </svg>
+  `,
+  iconSize: [44, 52],
+  iconAnchor: [22, 50],
+  popupAnchor: [0, -48],
+})
+
+const liveAutoIcon = L.divIcon({
+  className: 'autosync-live-auto-marker',
+  html: '<span aria-hidden="true">🛺</span>',
+  iconSize: [42, 42],
+  iconAnchor: [21, 21],
+})
+
 const metroIcon = createCustomIcon('🚊', true)
 const busIcon = createCustomIcon('🚌', true)
 const trainIcon = createCustomIcon('🚉', true)
@@ -63,13 +99,37 @@ function MapBoundsController({
   endLng,
 }: { startLat: number; startLng: number; endLat: number; endLng: number }) {
   const map = useMap()
+  const lastFittedRouteKey = useRef<string | null>(null)
   useEffect(() => {
+    const routeKey = `${startLat},${startLng}-${endLat},${endLng}`
+    if (lastFittedRouteKey.current === routeKey) return
+
     map.fitBounds(
       [[startLat, startLng], [endLat, endLng]],
-      { padding: [40, 40], maxZoom: 15 }
+      { padding: [48, 48], maxZoom: 15, animate: false }
     )
+    lastFittedRouteKey.current = routeKey
   }, [startLat, startLng, endLat, endLng, map])
   return null
+}
+
+function LiveAutoMarker({
+  liveCoords,
+}: {
+  liveCoords: [number, number]
+}) {
+  const map = useMap()
+  const [lat, lng] = liveCoords
+
+  useEffect(() => {
+    map.panInside([lat, lng], {
+      padding: [80, 80],
+      animate: true,
+      duration: 0.8,
+    })
+  }, [lat, lng, map])
+
+  return <Marker position={[lat, lng]} icon={liveAutoIcon} zIndexOffset={1000} />
 }
 
 interface MapViewProps {
@@ -79,6 +139,8 @@ interface MapViewProps {
   selectedDest?: Destination | null
   pools?: Pool[]
   routeCoords?: [number, number][]
+  isLive?: boolean
+  liveCoords?: [number, number] | null
 }
 
 export default function MapView({
@@ -87,7 +149,9 @@ export default function MapView({
   selectedHub,
   selectedDest,
   pools = [],
-  routeCoords
+  routeCoords,
+  isLive = false,
+  liveCoords = null,
 }: MapViewProps) {
   const defaultCenter: [number, number] = [12.8731, 77.5789]
   const [fetchedRouteCoords, setFetchedRouteCoords] = useState<[number, number][]>([])
@@ -188,8 +252,8 @@ export default function MapView({
         zoomControl={false}
       >
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
         />
 
         {startCoords && endCoords && (
@@ -204,7 +268,7 @@ export default function MapView({
         {hubs.map((hub) => {
           const isSelected = hub.id === selectedHub?.id
           const icon = isSelected
-            ? createCustomIcon('S', true)
+            ? pickupPinIcon
             : hub.type === 'METRO'
             ? metroIcon
             : hub.type === 'BUS'
@@ -242,7 +306,7 @@ export default function MapView({
           <Marker
             key={`dest-${dest.id}`}
             position={[dest.lat, dest.lng]}
-            icon={dest.id === selectedDest?.id ? createCustomIcon('E', false) : campusIcon}
+            icon={dest.id === selectedDest?.id ? destinationPinIcon : campusIcon}
           >
             <Popup>
               <div>
@@ -265,16 +329,20 @@ export default function MapView({
           </Marker>
         ))}
 
+        {isLive && liveCoords && <LiveAutoMarker liveCoords={liveCoords} />}
+
         {polylineCoords.length >= 2 && (
           <>
-            {isRoadRoute && <Polyline
-              positions={polylineCoords}
-              pathOptions={{ className: 'autosync-route-halo', weight: 7, opacity: 0.22 }}
-            />}
+            {isRoadRoute && (
+              <Polyline
+                positions={polylineCoords}
+                pathOptions={{ color: '#1E293B', weight: 7, opacity: 0.35 }}
+              />
+            )}
             <Polyline
               positions={polylineCoords}
               pathOptions={{
-                className: 'autosync-route-line',
+                color: '#2563EB',
                 weight: isRoadRoute ? 4 : 3,
                 dashArray: isRoadRoute ? undefined : '6, 8',
                 opacity: 0.95,

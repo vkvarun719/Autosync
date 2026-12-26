@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import crypto from 'crypto'
 import { sendOtpEmail } from '@/lib/email'
 import { createSessionToken, resolveSessionUser } from '@/lib/session'
+import { isValidRvitmEmail } from '@/lib/rvitmEmail'
 
 export const runtime = 'nodejs'
 
@@ -115,10 +116,6 @@ function logAuthError(context: string, error: unknown): void {
   })
 }
 
-function getAllowedDomain(): string {
-  return (process.env.ALLOWED_EMAIL_DOMAIN || 'rvei.edu.in').toLowerCase().trim()
-}
-
 function getOtpSigningSecret(): string {
   return (
     process.env.AUTH_SECRET ||
@@ -170,25 +167,10 @@ function verifyOtpChallengeToken(token: string | undefined, email: string, otp: 
   }
 }
 
-export function isValidRvitmEmail(email: string): boolean {
-  const cleanEmail = email.toLowerCase().trim()
-  const domain = getAllowedDomain()
-  const devEmail = process.env.SMTP_USER?.toLowerCase().trim()
-
-  // Allow developer admin email
-  if (devEmail && cleanEmail === devEmail) {
-    return true
-  }
-
-  // Strict RVITM official email format: rvit25bai***.rvitm@rvei.edu.in
-  return /^rvit25bai[a-z0-9]{3}\.rvitm@rvei\.edu\.in$/.test(cleanEmail)
-}
-
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
     const { action, email, otp } = body
-    const domain = getAllowedDomain()
 
     if (
       process.env.NODE_ENV === 'production' &&

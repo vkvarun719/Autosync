@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { haversineDistance } from '@/lib/haversine'
-import { isValidRvitmEmail } from '@/app/api/auth/route'
+import { isValidRvitmEmail } from '@/lib/rvitmEmail'
 import { emitPoolEvent } from '@/lib/poolEvents'
 import { resolveSessionUser } from '@/lib/session'
 import { ensurePickupHubs } from '@/lib/hubs'
