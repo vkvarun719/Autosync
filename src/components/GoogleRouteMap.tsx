@@ -36,6 +36,9 @@ export default function GoogleRouteMap({
   routeGeometry,
 }: GoogleRouteMapProps) {
   const mapRef = useRef<HTMLDivElement>(null)
+  const directionsUrl = pickup
+    ? `https://www.google.com/maps/dir/?api=1&origin=${pickup.lat},${pickup.lng}&destination=${destination.lat},${destination.lng}&travelmode=driving`
+    : null
   const browserKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY?.trim()
   const [googleLoaded, setGoogleLoaded] = useState(false)
   const [googleLoadError, setGoogleLoadError] = useState(false)
@@ -189,7 +192,17 @@ export default function GoogleRouteMap({
   return (
     <div className="w-full h-full relative rounded-card overflow-hidden border border-line">
       <div ref={mapRef} className="w-full h-full min-h-[360px]" />
-      <div className="absolute top-3 right-3 z-10 px-2.5 py-1 rounded-btn bg-surface border border-line text-[11px] font-bold text-nav-active-text flex items-center gap-1.5 shadow-card">
+      {directionsUrl && (
+        <a
+          href={directionsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="absolute top-3 right-3 z-10 min-h-[40px] px-3 rounded-btn bg-surface border border-line text-nav-active-text text-xs font-bold flex items-center gap-1.5 shadow-card"
+        >
+          <span>Open Route in Google Maps</span>
+        </a>
+      )}
+      <div className="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-btn bg-surface border border-line text-[11px] font-bold text-nav-active-text flex items-center gap-1.5 shadow-card">
         <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
         <span>Google Maps</span>
       </div>

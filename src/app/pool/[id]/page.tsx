@@ -12,7 +12,6 @@ import {
   CheckCircle2,
   ChevronLeft,
   Crown,
-  Share2,
   PhoneCall,
   QrCode,
   Check,
@@ -26,7 +25,11 @@ import {
   AlertCircle
 } from 'lucide-react'
 import AppShell, { type NavTab } from '@/components/AppShell'
+import QuickStatusBar from '@/components/pool/QuickStatusBar'
+import SosEmergencyCard from '@/components/pool/SosEmergencyCard'
+import RideAppHandoff from '@/components/RideAppHandoff'
 import { usePoolSync, broadcastPoolChange, syncSessionUser } from '@/lib/usePoolSync'
+import { buildUpiDeepLink } from '@/lib/fareSplitting'
 import type { Pool, User } from '@/types'
 
 const MapView = dynamic(() => import('@/components/MapView'), {
@@ -41,14 +44,6 @@ const MapView = dynamic(() => import('@/components/MapView'), {
 const UpiQrCode = dynamic(() => import('@/components/UpiQrCode'), {
   ssr: false,
 })
-
-const QUICK_STATUS_OPTIONS = [
-  'At Gate 2',
-  'Spotted an auto',
-  '2 mins away',
-  'In auto now',
-  'Reached campus'
-]
 
 export default function PoolWaitingRoomPage() {
   const router = useRouter()
@@ -73,6 +68,7 @@ export default function PoolWaitingRoomPage() {
 
   const [plateInput, setPlateInput] = useState('')
   const [savingPlate, setSavingPlate] = useState(false)
+  const [boardingOption, setBoardingOption] = useState<'street' | 'app'>('street')
   const [sosModalOpen, setSosModalOpen] = useState(false)
 
   useEffect(() => {
@@ -273,28 +269,50 @@ export default function PoolWaitingRoomPage() {
 
   const handleTriggerSOS = async () => {
     if (!poolId) return
-    setSosModalOpen(true)
+    setActionError('')
     try {
-      await fetch(`/api/pools/${poolId}`, {
+      const res = await fetch(`/api/pools/${poolId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sosTriggered: true }),
+        body: JSON.stringify({ sosActive: true }),
       })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Could not activate SOS')
+      setPool(data.pool)
+      setSosModalOpen(true)
       broadcastPoolChange(poolId)
-      await fetchPoolData()
-    } catch (err) {
-      console.error(err)
+      try {
+        localStorage.setItem(`autosync_sos_${poolId}`, 'true')
+      } catch {
+        setActionError('SOS is active, but its browser flag could not be saved.')
+      }
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not activate SOS')
     }
   }
 
-  const handleCopyTripShare = () => {
-    if (!pool) return
-    const ridersList = pool.members.map((m) => m.user.name).join(', ')
-    const shareText = `AutoSync Ride Share\nRoute: ${pool.hub.name} -> ${pool.destination.name}\nVehicle: ${pool.vehicleType} ${pool.vehicleNumber ? `[${pool.vehicleNumber}]` : '(Not registered)'}\nStudents: ${ridersList}\nLink: ${window.location.href}`
-
-    navigator.clipboard.writeText(shareText)
-    setCopyFeedback('Ride share text copied!')
-    setTimeout(() => setCopyFeedback(null), 3000)
+  const handleDeactivateSOS = async () => {
+    if (!poolId) return
+    setActionError('')
+    try {
+      const res = await fetch(`/api/pools/${poolId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sosActive: false }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Could not deactivate SOS')
+      setPool(data.pool)
+      setSosModalOpen(false)
+      broadcastPoolChange(poolId)
+      try {
+        localStorage.removeItem(`autosync_sos_${poolId}`)
+      } catch {
+        setActionError('SOS is deactivated, but its browser flag could not be cleared.')
+      }
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not deactivate SOS')
+    }
   }
 
   const isRideLead = currentUser?.id === pool?.leadId
@@ -597,32 +615,104 @@ export default function PoolWaitingRoomPage() {
             </div>
 
             {/* Quick Status Chips */}
-            <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-3">
-              <span className="text-sm font-extrabold text-ink block">
-                Quick status for co-riders
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {QUICK_STATUS_OPTIONS.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => handleSendQuickStatus(opt)}
-                    disabled={sendingStatus}
-                    className={`min-h-[44px] text-xs px-3.5 rounded-btn border transition-all duration-150 cursor-pointer ${
-                      myStatus === opt
-                        ? 'border-accent bg-accent text-accent-contrast font-bold'
-                        : 'border-line bg-page text-ink hover:bg-subtle font-medium'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <QuickStatusBar
+              myStatus={myStatus}
+              sendingStatus={sendingStatus}
+              onSendStatus={handleSendQuickStatus}
+            />
           </div>
 
           {/* Right Column: UPI Split & Safety */}
           <div className="lg:col-span-5 space-y-6">
+            {pool.status !== 'COMPLETED' && (
+              <section className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
+                <div>
+                  <h2 className="text-sm font-extrabold text-ink">Choose how your group boards</h2>
+                  <p className="mt-1 text-xs text-muted">
+                    One rider can arrange the auto for everyone in this pool.
+                  </p>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="Boarding option"
+                  className="grid grid-cols-2 gap-1 rounded-btn border border-line bg-page p-1"
+                >
+                  <button
+                    id="boarding-street-tab"
+                    type="button"
+                    role="tab"
+                    aria-selected={boardingOption === 'street'}
+                    aria-controls="boarding-option-panel"
+                    onClick={() => setBoardingOption('street')}
+                    className={`min-h-[42px] rounded-btn px-2 text-xs font-bold transition-all duration-150 ${
+                      boardingOption === 'street'
+                        ? 'bg-accent text-accent-contrast shadow-card'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    🛺 Street Auto
+                  </button>
+                  <button
+                    id="boarding-app-tab"
+                    type="button"
+                    role="tab"
+                    aria-selected={boardingOption === 'app'}
+                    aria-controls="boarding-option-panel"
+                    onClick={() => setBoardingOption('app')}
+                    className={`min-h-[42px] rounded-btn px-2 text-xs font-bold transition-all duration-150 ${
+                      boardingOption === 'app'
+                        ? 'bg-accent text-accent-contrast shadow-card'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    📱 Book via App
+                  </button>
+                </div>
+
+                <div
+                  id="boarding-option-panel"
+                  role="tabpanel"
+                  aria-labelledby={boardingOption === 'street' ? 'boarding-street-tab' : 'boarding-app-tab'}
+                >
+                  {boardingOption === 'street' ? (
+                    <div>
+                      <label htmlFor="plate-number" className="block text-xs font-bold text-ink mb-1.5">
+                        Auto registration number
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          id="plate-number"
+                          type="text"
+                          value={plateInput}
+                          onChange={(event) => setPlateInput(event.target.value.toUpperCase())}
+                          placeholder="KA 05 AB 1234"
+                          className="flex-1 min-h-[44px] text-xs font-bold px-3 rounded-btn border border-line bg-page text-ink uppercase"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSavePlate}
+                          disabled={savingPlate || !plateInput.trim()}
+                          className="min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-xs transition-all duration-150 disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingPlate ? 'Saving...' : 'Save'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <RideAppHandoff
+                      pickupName={pool.hub.name}
+                      pickupLat={pool.hub.lat}
+                      pickupLng={pool.hub.lng}
+                      dropName={pool.destination.name}
+                      dropLat={pool.destination.lat}
+                      dropLng={pool.destination.lng}
+                    />
+                  )}
+                </div>
+              </section>
+            )}
+
             {/* Fare Split & UPI QR Card */}
             <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
               <div className="flex items-center justify-between border-b border-line pb-3">
@@ -705,7 +795,7 @@ export default function PoolWaitingRoomPage() {
                       const isPaid = member.status === 'PAID'
                       const isCurrentRider = member.userId === currentUser?.id
 
-                      const upiDeepLink = `upi://pay?pa=${encodeURIComponent(leadUpi)}&pn=${encodeURIComponent(leadName)}&am=${share.toFixed(2)}&cu=INR&tn=AutoSync_${pool.id}`
+                      const upiDeepLink = buildUpiDeepLink(leadUpi, leadName, share, pool.id)
 
                       return (
                         <div
@@ -804,65 +894,11 @@ export default function PoolWaitingRoomPage() {
             </div>
 
             {/* Ride Safety Card */}
-            <div className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4">
-              <span className="text-sm font-extrabold text-ink flex items-center gap-2">
-                <Shield size={16} className="text-danger-text" />
-                <span>Ride safety</span>
-              </span>
-
-              <div>
-                <label htmlFor="plate-number" className="block text-xs font-bold text-ink mb-1.5">
-                  Auto registration number
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="plate-number"
-                    type="text"
-                    value={plateInput}
-                    onChange={(e) => setPlateInput(e.target.value.toUpperCase())}
-                    placeholder="KA 05 AB 1234"
-                    className="flex-1 min-h-[44px] text-xs font-bold px-3 rounded-btn border border-line bg-page text-ink uppercase"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSavePlate}
-                    disabled={savingPlate || !plateInput.trim()}
-                    className="min-h-[44px] px-4 rounded-btn bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-xs transition-all duration-150 disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingPlate ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={handleCopyTripShare}
-                  className="min-h-[44px] rounded-btn border border-line bg-surface hover:bg-subtle text-ink text-xs font-bold flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer"
-                >
-                  <Share2 size={14} className="text-accent" />
-                  <span>Share trip</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleTriggerSOS}
-                  className="min-h-[44px] rounded-btn bg-danger-solid hover:bg-danger-solid-hover text-accent-contrast text-xs font-bold flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer"
-                >
-                  <ShieldAlert size={15} />
-                  <span>1-Tap SOS</span>
-                </button>
-              </div>
-
-              {copyFeedback && (
-                <div
-                  role="status"
-                  className="p-2.5 bg-success-bg border border-success-border text-success-text rounded-btn text-xs text-center font-bold"
-                >
-                  {copyFeedback}
-                </div>
-              )}
-            </div>
+            <SosEmergencyCard
+              pool={pool}
+              onTriggerSOS={handleTriggerSOS}
+              copyFeedback={copyFeedback}
+            />
           </div>
         </div>
       </div>
@@ -906,10 +942,10 @@ export default function PoolWaitingRoomPage() {
 
             <button
               type="button"
-              onClick={() => setSosModalOpen(false)}
-              className="w-full min-h-[44px] rounded-btn border border-line bg-page hover:bg-subtle text-xs text-ink font-bold text-center transition-all duration-150 cursor-pointer"
+              onClick={handleDeactivateSOS}
+              className="w-full min-h-[44px] rounded-btn bg-danger-solid hover:bg-danger-solid-hover text-accent-contrast text-xs font-bold text-center transition-all duration-150 cursor-pointer"
             >
-              Dismiss Window
+              Deactivate SOS
             </button>
           </div>
         </div>

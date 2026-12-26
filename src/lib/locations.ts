@@ -58,6 +58,14 @@ export const PICKUP_LOCATIONS: LocationPoint[] = [
     type: 'METRO'
   },
   {
+    id: 'pattanagere',
+    name: 'Pattanagere Metro Station',
+    area: 'Purple Line Metro, Mysore Road',
+    lat: 12.9228,
+    lng: 77.5285,
+    type: 'METRO'
+  },
+  {
     id: 'bannerghatta',
     name: 'Bannerghatta',
     area: 'Bannerghatta Circle / Village',

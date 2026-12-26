@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import type { Hub, Destination, Pool } from '@/types'
@@ -56,11 +56,19 @@ const busIcon = createCustomIcon('🚌', true)
 const trainIcon = createCustomIcon('🚉', true)
 const campusIcon = createCustomIcon('🏫', false)
 
-function MapFlyTo({ center }: { center: [number, number] }) {
+function MapBoundsController({
+  startLat,
+  startLng,
+  endLat,
+  endLng,
+}: { startLat: number; startLng: number; endLat: number; endLng: number }) {
   const map = useMap()
   useEffect(() => {
-    map.flyTo(center, 14, { duration: 1.0 })
-  }, [center, map])
+    map.fitBounds(
+      [[startLat, startLng], [endLat, endLng]],
+      { padding: [40, 40], maxZoom: 15 }
+    )
+  }, [startLat, startLng, endLat, endLng, map])
   return null
 }
 
@@ -82,21 +90,72 @@ export default function MapView({
   routeCoords
 }: MapViewProps) {
   const defaultCenter: [number, number] = [12.8731, 77.5789]
+  const [fetchedRouteCoords, setFetchedRouteCoords] = useState<[number, number][]>([])
+  const [routeUnavailable, setRouteUnavailable] = useState(false)
   const currentCenter: [number, number] = selectedHub
     ? [selectedHub.lat, selectedHub.lng]
     : selectedDest
     ? [selectedDest.lat, selectedDest.lng]
     : defaultCenter
 
-  const polylineCoords: [number, number][] =
-    routeCoords && routeCoords.length >= 2
-      ? routeCoords
-      : selectedHub && selectedDest
-      ? [
-          [selectedHub.lat, selectedHub.lng],
-          [selectedDest.lat, selectedDest.lng],
-        ]
-      : []
+  const startCoords: [number, number] | null = selectedHub
+    ? [selectedHub.lat, selectedHub.lng]
+    : null
+  const endCoords: [number, number] | null = selectedDest
+    ? [selectedDest.lat, selectedDest.lng]
+    : null
+  const startLat = selectedHub?.lat ?? null
+  const startLng = selectedHub?.lng ?? null
+  const endLat = selectedDest?.lat ?? null
+  const endLng = selectedDest?.lng ?? null
+
+  useEffect(() => {
+    if (startLat === null || startLng === null || endLat === null || endLng === null) {
+      setFetchedRouteCoords([])
+      setRouteUnavailable(false)
+      return
+    }
+
+    const controller = new AbortController()
+    setFetchedRouteCoords([])
+    setRouteUnavailable(false)
+    const params = new URLSearchParams({
+      startLat: String(startLat),
+      startLng: String(startLng),
+      endLat: String(endLat),
+      endLng: String(endLng),
+    })
+
+    fetch(`/api/distance?${params}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Route lookup failed')
+        return response.json()
+      })
+      .then((data) => {
+        const geometry = data.routeGeometry
+        if (Array.isArray(geometry) && geometry.length >= 2) {
+          setFetchedRouteCoords(geometry)
+        } else {
+          setRouteUnavailable(true)
+        }
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === 'AbortError') return
+        setRouteUnavailable(true)
+      })
+
+    return () => controller.abort()
+  }, [startLat, startLng, endLat, endLng])
+
+  const roadRoute = routeCoords && routeCoords.length >= 2
+    ? routeCoords
+    : fetchedRouteCoords
+  const isRoadRoute = roadRoute.length >= 2
+  const polylineCoords: [number, number][] = isRoadRoute
+    ? roadRoute
+    : startCoords && endCoords
+    ? [startCoords, endCoords]
+    : []
 
   const googleMapsUrl = selectedHub && selectedDest
     ? `https://www.google.com/maps/dir/?api=1&origin=${selectedHub.lat},${selectedHub.lng}&destination=${selectedDest.lat},${selectedDest.lng}&travelmode=driving`
@@ -133,15 +192,24 @@ export default function MapView({
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
-        <MapFlyTo center={currentCenter} />
+        {startCoords && endCoords && (
+          <MapBoundsController
+            startLat={startCoords[0]}
+            startLng={startCoords[1]}
+            endLat={endCoords[0]}
+            endLng={endCoords[1]}
+          />
+        )}
 
         {hubs.map((hub) => {
-          const icon =
-            hub.type === 'METRO'
-              ? metroIcon
-              : hub.type === 'BUS'
-              ? busIcon
-              : trainIcon
+          const isSelected = hub.id === selectedHub?.id
+          const icon = isSelected
+            ? createCustomIcon('S', true)
+            : hub.type === 'METRO'
+            ? metroIcon
+            : hub.type === 'BUS'
+            ? busIcon
+            : trainIcon
           return (
             <Marker
               key={`hub-${hub.id}`}
@@ -151,7 +219,7 @@ export default function MapView({
               <Popup>
                 <div>
                   <div className="font-bold text-ink text-xs">
-                    {hub.name}
+                    {isSelected ? `Start: ${hub.name}` : hub.name}
                   </div>
                   <div className="text-[11px] text-nav-active-text font-semibold mt-0.5">
                     Pickup Stop • 300m radius
@@ -174,12 +242,12 @@ export default function MapView({
           <Marker
             key={`dest-${dest.id}`}
             position={[dest.lat, dest.lng]}
-            icon={campusIcon}
+            icon={dest.id === selectedDest?.id ? createCustomIcon('E', false) : campusIcon}
           >
             <Popup>
               <div>
                 <div className="font-bold text-ink text-xs">
-                  {dest.name}
+                  {dest.id === selectedDest?.id ? `End: ${dest.name}` : dest.name}
                 </div>
                 <div className="text-[11px] text-muted font-semibold mt-0.5">
                   Campus Drop-Off
@@ -199,20 +267,16 @@ export default function MapView({
 
         {polylineCoords.length >= 2 && (
           <>
-            <Polyline
+            {isRoadRoute && <Polyline
               positions={polylineCoords}
-              pathOptions={{
-                className: 'autosync-route-halo',
-                weight: 6,
-                opacity: 0.22,
-              }}
-            />
+              pathOptions={{ className: 'autosync-route-halo', weight: 7, opacity: 0.22 }}
+            />}
             <Polyline
               positions={polylineCoords}
               pathOptions={{
                 className: 'autosync-route-line',
-                weight: 3,
-                dashArray: '6, 8',
+                weight: isRoadRoute ? 4 : 3,
+                dashArray: isRoadRoute ? undefined : '6, 8',
                 opacity: 0.95,
               }}
             />
@@ -233,6 +297,9 @@ export default function MapView({
           <span className="text-nav-active-text font-bold border-l border-line pl-2 text-[11px]">
             {pools.length} open {pools.length === 1 ? 'ride' : 'rides'}
           </span>
+        )}
+        {routeUnavailable && !isRoadRoute && (
+          <span className="text-muted border-l border-line pl-2 text-[11px]">Direct route fallback</span>
         )}
       </div>
     </div>

@@ -13,7 +13,7 @@ async function main() {
   await prisma.destination.deleteMany()
   await prisma.hub.deleteMany()
 
-  // 1. Seed 6 Fixed Pickup Hubs
+  // 1. Seed fixed pickup hubs
   for (const loc of PICKUP_LOCATIONS) {
     await prisma.hub.create({
       data: {

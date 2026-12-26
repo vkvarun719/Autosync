@@ -32,13 +32,6 @@ export async function ensurePickupHubs(
     for (const location of PICKUP_LOCATIONS) {
       if (!existingIds.has(location.id)) locationsToUpsert.set(location.id, location)
     }
-  } else {
-    const hubCount = await prisma.hub.count()
-    if (hubCount === 0) {
-      for (const location of PICKUP_LOCATIONS) {
-        locationsToUpsert.set(location.id, location)
-      }
-    }
   }
 
   if (requestedLocation) {

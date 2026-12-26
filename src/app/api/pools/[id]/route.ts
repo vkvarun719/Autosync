@@ -65,11 +65,15 @@ export async function PATCH(
   try {
     const { id } = await params
     const body = await req.json()
-    const { vehicleNumber, sosTriggered, status, leadId } = body
+    const { vehicleNumber, sosTriggered, sosActive, status, leadId } = body
+    if (sosActive !== undefined && typeof sosActive !== 'boolean') {
+      return NextResponse.json({ error: 'SOS status must be a boolean.' }, { status: 400 })
+    }
 
     const updateData: Record<string, unknown> = {}
     if (vehicleNumber !== undefined) updateData.vehicleNumber = vehicleNumber
     if (sosTriggered !== undefined) updateData.sosTriggered = sosTriggered
+    if (sosActive !== undefined) updateData.sosTriggered = sosActive
     if (status !== undefined) updateData.status = status
     if (leadId !== undefined) updateData.leadId = leadId
 

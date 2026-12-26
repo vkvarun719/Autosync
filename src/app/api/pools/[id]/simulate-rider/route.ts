@@ -22,74 +22,86 @@ export async function POST(
     const { id } = await params
     const pool = await prisma.pool.findUnique({
       where: { id },
-      include: { members: true },
+      select: {
+        id: true,
+        status: true,
+        seatsAvailable: true,
+        expiresAt: true,
+        womenOnly: true,
+      },
     })
     if (!pool) return NextResponse.json({ error: 'Pool not found' }, { status: 404 })
+    if (pool.status !== 'WAITING') {
+      return NextResponse.json({ error: 'Pool is not accepting riders' }, { status: 400 })
+    }
     if (pool.seatsAvailable <= 0) {
       return NextResponse.json({ error: 'Pool is already full' }, { status: 400 })
+    }
+    if (pool.expiresAt < new Date()) {
+      return NextResponse.json({ error: 'Pool has expired' }, { status: 400 })
     }
 
     const idx = Math.floor(Math.random() * SIM_NAMES.length)
     const timestamp = Date.now().toString().slice(-4)
     const simEmail = `${SIM_EMAILS_BASE[idx]}.${timestamp}@university.edu.in`
 
-    // Create realistic student persona
-    const simUser = await prisma.user.create({
-      data: {
-        email: simEmail,
-        name: SIM_NAMES[idx],
-        rollId: `22B${Math.floor(1000 + Math.random() * 9000)}`,
-        gender: pool.womenOnly ? 'FEMALE' : SIM_GENDER[idx],
-        collegeName: 'Delhi Technological University',
-        defaultUpiId: `${SIM_EMAILS_BASE[idx]}@okaxis`,
-        emergencyContact: '+91-9811223344',
-      },
-    })
+    const simUserData = {
+      email: simEmail,
+      name: SIM_NAMES[idx],
+      rollId: `22B${Math.floor(1000 + Math.random() * 9000)}`,
+      gender: pool.womenOnly ? 'FEMALE' : SIM_GENDER[idx],
+      collegeName: 'Delhi Technological University',
+      defaultUpiId: `${SIM_EMAILS_BASE[idx]}@okaxis`,
+      emergencyContact: '+91-9811223344',
+    }
 
-    const result = await prisma.$transaction(async (tx) => {
-      const p = await tx.pool.findUnique({ where: { id } })
-      const memberUser = await tx.user.findUnique({ where: { id: simUser.id }, select: { id: true } })
-      if (!p || p.seatsAvailable <= 0) throw new Error('Pool full')
-      if (!memberUser) throw new Error('Simulated user not found')
-
-      await tx.pool.update({
-        where: { id },
+    const simUser = await prisma.$transaction(async (tx) => {
+      const seatReserved = await tx.pool.updateMany({
+        where: {
+          id,
+          status: 'WAITING',
+          seatsAvailable: { gt: 0 },
+          expiresAt: { gt: new Date() },
+        },
         data: { seatsAvailable: { decrement: 1 } },
       })
+      if (seatReserved.count !== 1) throw new Error('Pool is full or no longer accepting riders')
 
-      await tx.poolMember.create({
+      const member = await tx.poolMember.create({
         data: {
-          pool: { connect: { id: p.id } },
-          user: { connect: { id: memberUser.id } },
+          pool: { connect: { id } },
+          user: { create: simUserData },
           quickStatus: 'At Gate 2',
         },
+        include: { user: true },
       })
+      return member.user
+    }, { maxWait: 10000, timeout: 15000 })
 
-      return tx.pool.findUnique({
-        where: { id },
-        include: {
-          hub: true,
-          destination: true,
-          lead: {
-            select: { id: true, name: true, email: true, gender: true, defaultUpiId: true },
-          },
-          members: {
-            include: {
-              user: {
-                select: {
-                  id: true,
-                  name: true,
-                  email: true,
-                  gender: true,
-                  defaultUpiId: true,
-                  rollId: true,
-                  collegeName: true,
-                },
+    const result = await prisma.pool.findUnique({
+      where: { id },
+      include: {
+        hub: true,
+        destination: true,
+        lead: {
+          select: { id: true, name: true, email: true, gender: true, defaultUpiId: true },
+        },
+        members: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                gender: true,
+                defaultUpiId: true,
+                rollId: true,
+                collegeName: true,
               },
             },
           },
         },
-      })
+      },
     })
 
     emitPoolEvent(id)

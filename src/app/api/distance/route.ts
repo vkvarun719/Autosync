@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { PICKUP_LOCATIONS, DESTINATION_RVITM, getLocationById } from '@/lib/locations'
+import { DESTINATION_RVITM, getLocationById } from '@/lib/locations'
 
 interface DistanceCacheItem {
   timestamp: number
@@ -45,33 +45,64 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
     const locationId = searchParams.get('locationId')
+    const coordinateParams = ['startLat', 'startLng', 'endLat', 'endLng']
+    const hasCoordinateParams = coordinateParams.every((key) => searchParams.has(key))
 
-    if (!locationId) {
+    if (!locationId && !hasCoordinateParams) {
       return NextResponse.json(
-        { error: 'Missing locationId query parameter.' },
+        { error: 'Provide locationId or start/end coordinates.' },
         { status: 400 }
       )
     }
 
-    // Validate location ID against RVITM allowed list
-    const pickup = getLocationById(locationId)
-    if (!pickup) {
+    const pickup = locationId
+      ? getLocationById(locationId)
+      : {
+          id: 'route-start',
+          name: searchParams.get('startName') || 'Pickup',
+          area: '',
+          lat: Number(searchParams.get('startLat')),
+          lng: Number(searchParams.get('startLng')),
+          type: 'JUNCTION' as const,
+        }
+    const destination = locationId
+      ? DESTINATION_RVITM
+      : {
+          id: 'route-end',
+          name: searchParams.get('endName') || 'Destination',
+          area: '',
+          lat: Number(searchParams.get('endLat')),
+          lng: Number(searchParams.get('endLng')),
+          type: 'JUNCTION' as const,
+        }
+
+    if (locationId && !pickup) {
       return NextResponse.json(
         {
-          error: `Invalid pickup location "${locationId}". Must be one of the 6 RVITM fixed pickup hubs.`
+          error: `Invalid pickup location "${locationId}".`
         },
         { status: 400 }
       )
     }
+    if (
+      !pickup || !destination ||
+      !Number.isFinite(pickup.lat) || !Number.isFinite(pickup.lng) ||
+      !Number.isFinite(destination.lat) || !Number.isFinite(destination.lng) ||
+      pickup.lat === 0 || pickup.lng === 0 || destination.lat === 0 || destination.lng === 0 ||
+      Math.abs(pickup.lat) > 90 || Math.abs(destination.lat) > 90 ||
+      Math.abs(pickup.lng) > 180 || Math.abs(destination.lng) > 180
+    ) {
+      return NextResponse.json({ error: 'Start and end coordinates must be valid and non-zero.' }, { status: 400 })
+    }
 
-    // 1. Check 24-hour Cache
-    const cached = distanceCache.get(locationId)
+    const cacheKey = locationId || [pickup.lat, pickup.lng, destination.lat, destination.lng].join(':')
+    const cached = distanceCache.get(cacheKey)
     const now = Date.now()
     if (cached && now - cached.timestamp < CACHE_TTL_MS) {
       return NextResponse.json({
         success: true,
         pickup,
-        destination: DESTINATION_RVITM,
+        destination,
         distanceKm: cached.distanceKm,
         durationMin: cached.durationMin,
         formattedResult: cached.formattedResult,
@@ -112,9 +143,9 @@ export async function GET(req: NextRequest) {
     }
 
     // 3. Try Free Open Source Routing API (OSRM) if Google API key was not used or failed
-    if (distanceKm === null) {
+    if (distanceKm === null || routeGeometry === undefined) {
       try {
-        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${pickup.lng},${pickup.lat};${DESTINATION_RVITM.lng},${DESTINATION_RVITM.lat}?overview=full&geometries=geojson`
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${pickup.lng},${pickup.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`
         const osrmRes = await fetch(osrmUrl, {
           headers: { 'User-Agent': 'AutoSync-RVITM/1.0' },
           signal: AbortSignal.timeout(6000)
@@ -124,11 +155,12 @@ export async function GET(req: NextRequest) {
           const osrmData = await osrmRes.json()
           if (osrmData.routes && osrmData.routes.length > 0) {
             const primaryRoute = osrmData.routes[0]
-            distanceKm = Number((primaryRoute.distance / 1000).toFixed(1))
-            // Account for Bangalore traffic factor (OSRM raw duration is free-flow)
-            const rawMinutes = Math.round(primaryRoute.duration / 60)
-            durationMin = Math.max(5, Math.round(rawMinutes * 1.35))
-            source = 'osrm_open_source'
+            if (distanceKm === null) {
+              distanceKm = Number((primaryRoute.distance / 1000).toFixed(1))
+              const rawMinutes = Math.round(primaryRoute.duration / 60)
+              durationMin = Math.max(5, Math.round(rawMinutes * 1.35))
+              source = 'osrm_open_source'
+            }
 
             if (primaryRoute.geometry?.coordinates) {
               // Convert [lng, lat] to [lat, lng]
@@ -148,18 +180,18 @@ export async function GET(req: NextRequest) {
       const fallback = calculateFallbackDistance(
         pickup.lat,
         pickup.lng,
-        DESTINATION_RVITM.lat,
-        DESTINATION_RVITM.lng
+        destination.lat,
+        destination.lng
       )
       distanceKm = fallback.distanceKm
       durationMin = fallback.durationMin
       source = 'calibrated_road_model'
     }
 
-    const formattedResult = `${pickup.name} → RVITM: ${distanceKm} km • ~${durationMin} min`
+    const formattedResult = `${pickup.name} → ${destination.name}: ${distanceKm} km • ~${durationMin} min`
 
     // Save to 24h cache
-    distanceCache.set(locationId, {
+    distanceCache.set(cacheKey, {
       timestamp: now,
       distanceKm,
       durationMin,
@@ -171,7 +203,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       pickup,
-      destination: DESTINATION_RVITM,
+      destination,
       distanceKm,
       durationMin,
       formattedResult,

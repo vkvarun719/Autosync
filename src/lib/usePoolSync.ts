@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
+import { createClient } from '@supabase/supabase-js'
 import type { User } from '@/types'
 
 const CHANNEL_NAME = 'autosync_pools_sync'
@@ -41,6 +42,31 @@ export function usePoolSync(onSync: () => void, pollIntervalMs = 3000): void {
       }
     }
 
+    let realtimeClient: ReturnType<typeof createClient> | null = null
+    let realtimeChannel: ReturnType<ReturnType<typeof createClient>['channel']> | null = null
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    if (supabaseUrl && supabaseAnonKey) {
+      try {
+        realtimeClient = createClient(supabaseUrl, supabaseAnonKey)
+        realtimeChannel = realtimeClient
+          .channel('autosync-pool-changes')
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'Pool' },
+            () => onSync()
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'PoolMember' },
+            () => onSync()
+          )
+          .subscribe()
+      } catch {
+        // Existing SSE and polling remain active if Realtime cannot connect.
+      }
+    }
+
     let channel: BroadcastChannel | null = null
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -68,6 +94,9 @@ export function usePoolSync(onSync: () => void, pollIntervalMs = 3000): void {
     return () => {
       clearInterval(interval)
       eventSource?.close()
+      if (realtimeClient && realtimeChannel) {
+        void realtimeClient.removeChannel(realtimeChannel)
+      }
       channel?.close()
       document.removeEventListener('visibilitychange', handleVisible)
       window.removeEventListener('focus', handleFocus)

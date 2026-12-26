@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { isWithinRadius, haversineDistance } from '@/lib/haversine'
+import { haversineDistance } from '@/lib/haversine'
 import { isValidRvitmEmail } from '@/app/api/auth/route'
 import { emitPoolEvent } from '@/lib/poolEvents'
 import { resolveSessionUser } from '@/lib/session'
 import { ensurePickupHubs } from '@/lib/hubs'
+import { DESTINATION_RVITM, PICKUP_LOCATIONS } from '@/lib/locations'
 
 export const dynamic = 'force-dynamic'
 
@@ -52,36 +53,49 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Please log in to create or join a ride.' }, { status: 401 })
     }
 
-    // Load the current database profile so matching and safety checks use its saved gender.
-    const user = await prisma.user.findUnique({ where: { id: sessionUser.id } })
-    if (!user) {
-      return NextResponse.json(
-        { error: 'Your account could not be found. Please sign in again.' },
-        { status: 401 }
-      )
-    }
-    const userId = user.id
+    const userId = sessionUser.id
 
-    if (!isValidRvitmEmail(user.email)) {
+    if (!isValidRvitmEmail(sessionUser.email)) {
       return NextResponse.json(
         { error: 'Only verified RVITM students (e.g. usn.rvitm@rvei.edu.in) can match or join rides.' },
         { status: 403 }
       )
     }
 
-    if (womenOnlyRide && user.gender !== 'FEMALE') {
+    if (womenOnlyRide && sessionUser.gender !== 'FEMALE') {
       return NextResponse.json({ error: 'Women-only pool is restricted to female riders' }, { status: 403 })
     }
 
     const resolvedHubId = (await ensurePickupHubs(hubId)) ?? hubId
+    const canonicalHub = PICKUP_LOCATIONS.find((location) => location.id === resolvedHubId)
     let targetHub = await prisma.hub.findUnique({ where: { id: resolvedHubId } })
+    if (canonicalHub) {
+      targetHub = await prisma.hub.upsert({
+        where: { id: canonicalHub.id },
+        create: {
+          id: canonicalHub.id,
+          name: canonicalHub.name,
+          lat: canonicalHub.lat,
+          lng: canonicalHub.lng,
+          type: canonicalHub.type,
+        },
+        update: {
+          name: canonicalHub.name,
+          lat: canonicalHub.lat,
+          lng: canonicalHub.lng,
+          type: canonicalHub.type,
+        },
+      })
+    }
     if (!targetHub) {
       if (
         typeof hubName !== 'string' ||
         typeof hubLat !== 'number' ||
         !Number.isFinite(hubLat) ||
+        hubLat === 0 || Math.abs(hubLat) > 90 ||
         typeof hubLng !== 'number' ||
         !Number.isFinite(hubLng) ||
+        hubLng === 0 || Math.abs(hubLng) > 180 ||
         typeof hubType !== 'string'
       ) {
         return NextResponse.json({ error: 'Pickup stop details are invalid.' }, { status: 400 })
@@ -103,15 +117,34 @@ export async function POST(req: NextRequest) {
         }
       })
     }
+    if (!canonicalHub && (!Number.isFinite(targetHub.lat) || !Number.isFinite(targetHub.lng) || targetHub.lat === 0 || targetHub.lng === 0)) {
+      return NextResponse.json({ error: 'Pickup stop coordinates must be valid and non-zero.' }, { status: 400 })
+    }
 
-    let targetDest = await prisma.destination.findUnique({ where: { id: destinationId } })
+    let targetDest = destinationId === DESTINATION_RVITM.id
+      ? await prisma.destination.upsert({
+          where: { id: DESTINATION_RVITM.id },
+          create: {
+            id: DESTINATION_RVITM.id,
+            name: DESTINATION_RVITM.name,
+            lat: DESTINATION_RVITM.lat,
+            lng: DESTINATION_RVITM.lng,
+          },
+          update: {
+            name: DESTINATION_RVITM.name,
+            lat: DESTINATION_RVITM.lat,
+            lng: DESTINATION_RVITM.lng,
+          },
+        })
+      : await prisma.destination.findUnique({ where: { id: destinationId } })
     if (!targetDest) {
       if (
         typeof destinationName !== 'string' ||
         typeof destinationLat !== 'number' ||
         !Number.isFinite(destinationLat) ||
+        destinationLat === 0 || Math.abs(destinationLat) > 90 ||
         typeof destinationLng !== 'number' ||
-        !Number.isFinite(destinationLng)
+        !Number.isFinite(destinationLng) || destinationLng === 0 || Math.abs(destinationLng) > 180
       ) {
         return NextResponse.json({ error: 'Destination details are invalid.' }, { status: 400 })
       }
@@ -130,6 +163,9 @@ export async function POST(req: NextRequest) {
         }
       })
     }
+    if (destinationId !== DESTINATION_RVITM.id && (!Number.isFinite(targetDest.lat) || !Number.isFinite(targetDest.lng) || targetDest.lat === 0 || targetDest.lng === 0)) {
+      return NextResponse.json({ error: 'Destination coordinates must be valid and non-zero.' }, { status: 400 })
+    }
 
     const maxSeats = vehicleType === 'AUTO' ? 3 : 4
     const now = new Date()
@@ -143,15 +179,13 @@ export async function POST(req: NextRequest) {
         seatsAvailable: { gt: 0 },
         womenOnly: womenOnlyRide
       },
-      include: {
-        hub: true,
-        destination: true,
-        lead: true,
-        members: {
-          include: {
-            user: true
-          }
-        }
+      select: {
+        id: true,
+        womenOnly: true,
+        maxSeats: true,
+        hub: { select: { lat: true, lng: true } },
+        destination: { select: { lat: true, lng: true } },
+        members: { select: { userId: true } },
       },
       // Priority Queue: longest-waiting pools first
       orderBy: {
@@ -162,7 +196,7 @@ export async function POST(req: NextRequest) {
     // 3. Filter using Haversine 300m radius geospatial clustering
     const matchingPool = potentialPools.find(pool => {
       // Must not already be in this pool
-      const alreadyMember = pool.members.some(m => m.userId === userId)
+      const alreadyMember = pool.members.some((member) => member.userId === userId)
       if (alreadyMember) return false
 
       // Check pickup hub proximity (within 300m)
@@ -196,50 +230,35 @@ export async function POST(req: NextRequest) {
 
     if (matchingPool) {
       // Join this matched pool atomically with transaction to prevent overbooking
-      const updatedPool = await prisma.$transaction(async (tx) => {
-        const freshPool = await tx.pool.findUnique({
-          where: { id: matchingPool.id },
-          include: { members: true }
+      await prisma.$transaction(async (tx) => {
+        const seatReserved = await tx.pool.updateMany({
+          where: {
+            id: matchingPool.id,
+            status: 'WAITING',
+            womenOnly: womenOnlyRide,
+            seatsAvailable: { gt: 0 },
+            expiresAt: { gt: new Date() },
+          },
+          data: { seatsAvailable: { decrement: 1 } },
         })
-
-        if (
-          !freshPool ||
-          freshPool.womenOnly !== womenOnlyRide ||
-          freshPool.seatsAvailable <= 0 ||
-          freshPool.members.length >= freshPool.maxSeats
-        ) {
-          throw new Error('Seat was just taken, retry')
-        }
-        if (freshPool.members.some((member) => member.userId === userId)) {
-          throw new Error('Already in pool')
-        }
-        const memberUser = await tx.user.findUnique({ where: { id: userId }, select: { id: true } })
-        if (!memberUser) throw new Error('User not found')
-
-        await tx.pool.update({
-          where: { id: matchingPool.id },
-          data: {
-            seatsAvailable: { decrement: 1 }
-          }
-        })
-
+        if (seatReserved.count !== 1) throw new Error('Seat was just taken, retry')
         await tx.poolMember.create({
           data: {
-            pool: { connect: { id: freshPool.id } },
-            user: { connect: { id: memberUser.id } },
+            pool: { connect: { id: matchingPool.id } },
+            user: { connect: { id: userId } },
             status: 'JOINED'
           }
         })
+      }, { maxWait: 10000, timeout: 15000 })
 
-        return tx.pool.findUnique({
-          where: { id: matchingPool.id },
-          include: {
-            hub: true,
-            destination: true,
-            lead: true,
-            members: { include: { user: true } }
-          }
-        })
+      const updatedPool = await prisma.pool.findUnique({
+        where: { id: matchingPool.id },
+        include: {
+          hub: true,
+          destination: true,
+          lead: true,
+          members: { include: { user: true } },
+        },
       })
 
       emitPoolEvent(matchingPool.id)
@@ -254,43 +273,33 @@ export async function POST(req: NextRequest) {
     // 4. No matching pool found -> Create a new pool
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000) // 10 minute matching window
 
-    const newPool = await prisma.$transaction(async (tx) => {
-      const memberUser = await tx.user.findUnique({ where: { id: userId }, select: { id: true } })
-      if (!memberUser) throw new Error('User not found')
-      const created = await tx.pool.create({
-        data: {
-          hubId: resolvedHubId,
-          destinationId,
-          vehicleType,
-          womenOnly: womenOnlyRide,
-          maxSeats,
-          seatsAvailable: maxSeats - 1,
-          leadId: userId,
-          expiresAt,
-          status: 'WAITING'
-        }
-      })
-
-      await tx.poolMember.create({
-        data: {
-          pool: { connect: { id: created.id } },
-          user: { connect: { id: memberUser.id } },
-          status: 'JOINED'
-        }
-      })
-
-      return tx.pool.findUnique({
-        where: { id: created.id },
-        include: {
-          hub: true,
-          destination: true,
-          lead: true,
-          members: { include: { user: true } }
-        }
-      })
+    const newPool = await prisma.pool.create({
+      data: {
+        hubId: resolvedHubId,
+        destinationId: targetDest.id,
+        vehicleType,
+        womenOnly: womenOnlyRide,
+        maxSeats,
+        seatsAvailable: maxSeats - 1,
+        leadId: userId,
+        expiresAt,
+        status: 'WAITING',
+        members: {
+          create: {
+            user: { connect: { id: userId } },
+            status: 'JOINED',
+          },
+        },
+      },
+      include: {
+        hub: true,
+        destination: true,
+        lead: true,
+        members: { include: { user: true } },
+      },
     })
 
-    emitPoolEvent(newPool?.id)
+    emitPoolEvent(newPool.id)
     return NextResponse.json({
       matched: true,
       isNew: true,

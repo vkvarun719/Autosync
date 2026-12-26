@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { haversineDistance } from '@/lib/haversine'
 import { emitPoolEvent } from '@/lib/poolEvents'
+import { calculateFareShares } from '@/lib/fareSplitting'
 
 export async function POST(
   req: NextRequest,
@@ -28,39 +28,7 @@ export async function POST(
     const memberCount = pool.members.length
     if (memberCount === 0) return NextResponse.json({ error: 'No members in pool' }, { status: 400 })
 
-    const shares: Record<string, number> = {}
-
-    if (splitType === 'EQUAL') {
-      const share = Math.round((totalFare / memberCount) * 100) / 100
-      pool.members.forEach((m) => {
-        shares[m.userId] = share
-      })
-    } else {
-      // Proportional: weight by distance from hub to destination with small random variance for drop-off stop tiers
-      const totalDist = pool.members.reduce((sum, _, idx) => {
-        // Base distance from hub to campus destination
-        const base = haversineDistance(
-          pool.hub.lat,
-          pool.hub.lng,
-          pool.destination.lat,
-          pool.destination.lng
-        )
-        // Weight: e.g. outer gate vs deeper hostel block
-        const stopMultiplier = 1 + idx * 0.15
-        return sum + base * stopMultiplier
-      }, 0)
-
-      pool.members.forEach((m, idx) => {
-        const base = haversineDistance(
-          pool.hub.lat,
-          pool.hub.lng,
-          pool.destination.lat,
-          pool.destination.lng
-        )
-        const stopMultiplier = 1 + idx * 0.15
-        shares[m.userId] = Math.round(((totalFare * (base * stopMultiplier)) / totalDist) * 100) / 100
-      })
-    }
+    const shares = calculateFareShares(totalFare, splitType, pool.members, pool.hub, pool.destination)
 
     await prisma.pool.update({
       where: { id },

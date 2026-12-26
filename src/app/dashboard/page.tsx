@@ -22,13 +22,15 @@ import {
   Clock,
   ExternalLink,
   History,
-  Phone,
-  MessageCircle,
 } from 'lucide-react'
 import AppShell, { type NavTab } from '@/components/AppShell'
+import RideCardSkeleton from '@/components/dashboard/RideCardSkeleton'
+import RideSafetyActions from '@/components/dashboard/RideSafetyActions'
+import ShareTripButton from '@/components/ShareTripButton'
 import ProfilePanel from './ProfilePanel'
 import { PICKUP_LOCATIONS, DESTINATION_RVITM, LocationPoint } from '@/lib/locations'
 import { haversineDistance } from '@/lib/haversine'
+import { buildUpiDeepLink } from '@/lib/fareSplitting'
 import { usePoolSync, broadcastPoolChange, syncSessionUser } from '@/lib/usePoolSync'
 import {
   cacheHistoryEntries,
@@ -83,83 +85,6 @@ function estimatePerPersonFare(pool: Pool): number {
   const autoTotal = Math.max(30, Math.round(30 + Math.max(0, roadKm - 2) * 15))
   const totalEstimated = pool.vehicleType === 'CAB' ? Math.round(autoTotal * 1.3) : autoTotal
   return Math.ceil(totalEstimated / Math.max(1, pool.maxSeats))
-}
-
-function getWhatsAppNumber(phone: string): string {
-  const digits = phone.replace(/\D/g, '')
-  if (digits.length === 10) return `91${digits}`
-  if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`
-  return digits
-}
-
-function RideSafetyActions({
-  pool,
-  parentPhone,
-  onOpenProfile,
-}: {
-  pool: Pool
-  parentPhone?: string | null
-  onOpenProfile: () => void
-}) {
-  if (!parentPhone) {
-    return (
-      <button
-        type="button"
-        onClick={onOpenProfile}
-        className="w-full min-h-[44px] px-3 rounded-btn border border-line bg-page hover:bg-subtle text-nav-active-text font-bold text-xs transition-all duration-150"
-      >
-        Add parent contact in Profile
-      </button>
-    )
-  }
-
-  const rideLink = typeof window === 'undefined' ? '' : `${window.location.origin}/pool/${pool.id}`
-  const message = `My AutoSync ride: ${pool.hub.name} to ${pool.destination.name}, ${formatRideDateTime(pool.createdAt)}. Track ride details: ${rideLink}`
-
-  return (
-    <div className="grid grid-cols-2 gap-2">
-      <a
-        href={`tel:${parentPhone}`}
-        className="min-h-[44px] px-2 rounded-btn border border-line bg-page hover:bg-subtle text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all duration-150"
-      >
-        <Phone size={14} />
-        <span>Call Parent</span>
-      </a>
-      <a
-        href={`https://wa.me/${getWhatsAppNumber(parentPhone)}?text=${encodeURIComponent(message)}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="min-h-[44px] px-2 rounded-btn border border-line bg-page hover:bg-subtle text-ink font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all duration-150"
-      >
-        <MessageCircle size={14} />
-        <span>Share on WhatsApp</span>
-      </a>
-    </div>
-  )
-}
-
-function RideCardSkeleton() {
-  return (
-    <div
-      aria-hidden="true"
-      className="bg-surface border border-line rounded-card p-5 shadow-card space-y-4 animate-pulse"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="h-3.5 w-36 bg-subtle rounded-btn" />
-        <div className="h-5 w-14 bg-subtle rounded-btn" />
-      </div>
-      <div className="space-y-1.5">
-        <div className="h-8 w-28 bg-subtle rounded-btn" />
-        <div className="h-3 w-24 bg-subtle rounded-btn" />
-      </div>
-      <div className="space-y-2 pt-1">
-        <div className="h-4 w-32 bg-subtle rounded-btn" />
-        <div className="h-2 w-full bg-subtle rounded-full" />
-        <div className="h-4 w-40 bg-subtle rounded-btn" />
-      </div>
-      <div className="h-11 w-full bg-subtle rounded-btn" />
-    </div>
-  )
 }
 
 function DashboardContent() {
@@ -350,6 +275,8 @@ function DashboardContent() {
 
   const handleSelectLocation = (loc: LocationPoint) => {
     if (selectedLocation.id === loc.id && distanceData) return
+    setDistanceData(null)
+    setDistanceError(null)
     setSelectedLocation(loc)
   }
 
@@ -663,6 +590,18 @@ function DashboardContent() {
                     </div>
 
                     {/* Full-width Join ride button */}
+                    {!isFull && (
+                      <ShareTripButton
+                        poolId={pool.id}
+                        pickupName={pool.hub.name}
+                        destinationName={pool.destination.name}
+                        seatsRemaining={pool.seatsAvailable}
+                        vehicleType={pool.vehicleType === 'AUTO' ? 'Auto' : 'Cab'}
+                        vehicleNumber={pool.vehicleNumber}
+                        mode={pool.vehicleNumber ? 'SAFETY' : 'INVITE'}
+                        variant="compact"
+                      />
+                    )}
                     <button
                       type="button"
                       disabled={(!isMyPool && isFull) || joiningPoolId === pool.id}
@@ -693,6 +632,7 @@ function DashboardContent() {
                         pool={pool}
                         parentPhone={currentUser?.parentPhone}
                         onOpenProfile={() => setActiveTab('profile')}
+                        formatRideDateTime={formatRideDateTime}
                       />
                     )}
                   </article>
@@ -1226,17 +1166,32 @@ function DashboardContent() {
                       </div>
                     </div>
 
-                    <Link
-                      href={`/pool/${pool.id}`}
-                      className="w-full min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm flex items-center justify-center gap-1.5 transition-all duration-150"
-                    >
-                      <span>View details</span>
-                      <ChevronRight size={16} />
-                    </Link>
+                    <div className="flex gap-2">
+                      <Link
+                        href={`/pool/${pool.id}`}
+                        className="flex-1 min-h-[44px] px-4 rounded-btn border border-line bg-surface hover:bg-subtle text-ink font-bold text-sm flex items-center justify-center gap-1.5 transition-all duration-150"
+                      >
+                        <span>View details</span>
+                        <ChevronRight size={16} />
+                      </Link>
+                      {pool.seatsAvailable > 0 && (
+                        <ShareTripButton
+                          poolId={pool.id}
+                          pickupName={pool.hub.name}
+                          destinationName={pool.destination.name}
+                          seatsRemaining={pool.seatsAvailable}
+                          vehicleType={pool.vehicleType === 'AUTO' ? 'Auto' : 'Cab'}
+                          vehicleNumber={pool.vehicleNumber}
+                          mode={pool.vehicleNumber ? 'SAFETY' : 'INVITE'}
+                          variant="compact"
+                        />
+                      )}
+                    </div>
                     <RideSafetyActions
                       pool={pool}
                       parentPhone={currentUser?.parentPhone}
                       onOpenProfile={() => setActiveTab('profile')}
+                      formatRideDateTime={formatRideDateTime}
                     />
                   </article>
                 )
@@ -1507,7 +1462,7 @@ function DashboardContent() {
                     ? Math.round((pool.totalFare / Math.max(1, pool.members.length)) * 100) / 100
                     : null)
                 const upiDeepLink = share
-                  ? `upi://pay?pa=${encodeURIComponent(leadUpi)}&pn=${encodeURIComponent(leadName)}&am=${share.toFixed(2)}&cu=INR&tn=AutoSync_${pool.id}`
+                  ? buildUpiDeepLink(leadUpi, leadName, share, pool.id)
                   : null
 
                 return (

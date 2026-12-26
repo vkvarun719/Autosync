@@ -112,6 +112,28 @@ If you are already in the Render Dashboard (`dashboard.render.com`):
 
 ---
 
+## System Architecture
+
+```mermaid
+flowchart LR
+  UI[Next.js dashboard and ride room] -->|HTTP requests| API[Next.js App Router APIs]
+  API --> AUTH[Session verification]
+  AUTH -->|HMAC-SHA256 cookie claims| DB[(PostgreSQL)]
+  API -->|Prisma transactions| DB
+  API --> BUS[In-process pool event bus]
+  BUS -->|Server-Sent Events| UI
+  DB -->|Optional table changes| RT[Supabase Realtime]
+  RT -->|When public Supabase env vars are configured| UI
+  UI --> MAP[Leaflet and OpenStreetMap]
+```
+
+### Engineering & Concurrency Architecture
+
+- **Atomic pool membership:** Join requests validate the current pool inside a Prisma transaction and reserve a seat with a conditional database update (`seatsAvailable > 0`, `status = WAITING`). The membership is created in that same transaction, and the unique `(poolId, userId)` constraint prevents duplicate membership. AUTO pools remain capped at 3 seats and CAB pools at 4.
+- **Session authentication:** The `autosync_session` cookie carries HMAC-SHA256-signed session claims. Signatures are compared with `timingSafeEqual`, expiry is checked, and the user is reloaded from PostgreSQL. The existing database-session lookup remains as a compatibility fallback.
+- **PostgreSQL pooling:** Prisma runtime queries use `DATABASE_URL`; configure it with the provider's transaction-pooler URL (including `?pgbouncer=true` for Supabase). `DIRECT_URL` is reserved for direct or session-pooler connections used by Prisma schema operations. Keep both URLs pointed at the same database.
+- **Live updates:** The application event bus feeds the existing SSE endpoint and the browser retains 3-second polling. Supabase Realtime is an optional additional browser subscription when both public environment variables are present.
+
 ## 💻 Local Development Setup
 
 ### 1. Install Dependencies
