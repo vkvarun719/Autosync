@@ -74,6 +74,8 @@ model Pool {
   totalFare       Float?
   splitType       String?
   vehicleNumber   String?
+  liveLat         Float?
+  liveLng         Float?
   sosTriggered    Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

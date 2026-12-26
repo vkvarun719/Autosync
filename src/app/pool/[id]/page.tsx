@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import {
@@ -56,7 +56,13 @@ export default function PoolWaitingRoomPage() {
   const [errorMsg, setErrorMsg] = useState('')
   const [actionError, setActionError] = useState('')
   const [simulating, setSimulating] = useState(false)
+  const [simulatingLive, setSimulatingLive] = useState(false)
+  const [rideUpdating, setRideUpdating] = useState(false)
+  const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number } | null>(null)
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
+  const lastLiveUpdateAt = useRef(0)
+  const lastLocalCoordsAt = useRef(0)
+  const latestLiveCoords = useRef<{ lat: number; lng: number } | null>(null)
 
   const [myStatus, setMyStatus] = useState('')
   const [sendingStatus, setSendingStatus] = useState(false)
@@ -107,7 +113,77 @@ export default function PoolWaitingRoomPage() {
     }
   }, [poolId])
 
+  const sendLiveCoords = useCallback(async (coords: { lat: number; lng: number }) => {
+    latestLiveCoords.current = coords
+    lastLocalCoordsAt.current = Date.now()
+    setLiveCoords(coords)
+    if (!poolId || Date.now() - lastLiveUpdateAt.current < 2500) return
+
+    lastLiveUpdateAt.current = Date.now()
+    try {
+      const res = await fetch(`/api/pools/${poolId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ liveLat: coords.lat, liveLng: coords.lng }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Could not publish live location')
+      setPool(data.pool)
+      broadcastPoolChange(poolId)
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not publish live location')
+    }
+  }, [poolId])
+
+  const finishSimulation = useCallback(() => {
+    if (latestLiveCoords.current) {
+      lastLiveUpdateAt.current = 0
+      void sendLiveCoords(latestLiveCoords.current)
+    }
+    setSimulatingLive(false)
+  }, [sendLiveCoords])
+
   usePoolSync(fetchPoolData, 3000)
+
+  useEffect(() => {
+    if (
+      pool?.liveLat != null &&
+      pool.liveLng != null &&
+      Date.now() - lastLocalCoordsAt.current >= 5000
+    ) {
+      setLiveCoords({ lat: pool.liveLat, lng: pool.liveLng })
+    }
+  }, [pool?.liveLat, pool?.liveLng])
+
+  useEffect(() => {
+    if (
+      pool?.status !== 'ACTIVE' ||
+      !currentUser ||
+      currentUser.id !== pool.leadId ||
+      simulatingLive
+    ) {
+      return
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setActionError('Live GPS is unavailable in this browser. You can use Simulate Live Movement to test.')
+      return
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        void sendLiveCoords({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        })
+      },
+      (error) => {
+        setActionError(`Live GPS unavailable: ${error.message}. You can use Simulate Live Movement to test.`)
+      },
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
+    )
+
+    return () => navigator.geolocation.clearWatch(watchId)
+  }, [currentUser, pool?.leadId, pool?.status, sendLiveCoords, simulatingLive])
 
   const [timeLeft, setTimeLeft] = useState<string>('10:00')
   useEffect(() => {
@@ -203,6 +279,28 @@ export default function PoolWaitingRoomPage() {
       setActionError(err instanceof Error ? err.message : 'Could not save vehicle plate')
     } finally {
       setSavingPlate(false)
+    }
+  }
+
+  const handleRideStatusChange = async (status: 'ACTIVE' | 'COMPLETED') => {
+    if (!poolId) return
+    setRideUpdating(true)
+    setActionError('')
+    try {
+      const res = await fetch(`/api/pools/${poolId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Could not update ride status')
+      setPool(data.pool)
+      if (status === 'COMPLETED') setSimulatingLive(false)
+      broadcastPoolChange(poolId)
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Could not update ride status')
+    } finally {
+      setRideUpdating(false)
     }
   }
 
@@ -364,6 +462,11 @@ export default function PoolWaitingRoomPage() {
 
   const seatsOccupied = pool.members.length
   const isFull = pool.seatsAvailable <= 0
+  const displayedLiveCoords = liveCoords ?? (
+    pool.liveLat != null && pool.liveLng != null
+      ? { lat: pool.liveLat, lng: pool.liveLng }
+      : null
+  )
 
   return (
     <AppShell activeTab="my-rides" onSelectTab={handleNavTab} currentUser={currentUser} onLogout={handleLogout}>
@@ -443,6 +546,50 @@ export default function PoolWaitingRoomPage() {
           </div>
         )}
 
+        {pool.status !== 'COMPLETED' && pool.status !== 'CANCELLED' && (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface p-3.5 shadow-card">
+            <div className="flex items-center gap-2 text-xs font-bold text-ink">
+              <span className={`h-2.5 w-2.5 rounded-full ${pool.status === 'ACTIVE' ? 'bg-emerald-500 animate-pulse' : 'bg-muted'}`} />
+              <span>{pool.status === 'ACTIVE' ? 'Ride in progress' : 'Ride ready to start'}</span>
+              {pool.status === 'ACTIVE' && displayedLiveCoords && (
+                <span className="font-medium text-muted">• Live location sharing</span>
+              )}
+            </div>
+            {isRideLead && pool.status === 'WAITING' && (
+              <button
+                type="button"
+                onClick={() => void handleRideStatusChange('ACTIVE')}
+                disabled={rideUpdating}
+                className="min-h-[42px] rounded-btn bg-accent px-4 text-xs font-bold text-accent-contrast transition hover:bg-accent-hover disabled:opacity-50"
+              >
+                {rideUpdating ? 'Starting...' : 'Start Ride'}
+              </button>
+            )}
+            {isRideLead && pool.status === 'ACTIVE' && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (simulatingLive) finishSimulation()
+                    else setSimulatingLive(true)
+                  }}
+                  className="min-h-[42px] rounded-btn border border-line bg-page px-3.5 text-xs font-bold text-ink transition hover:bg-subtle"
+                >
+                  {simulatingLive ? 'Stop Simulation' : 'Simulate Live Movement'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRideStatusChange('COMPLETED')}
+                  disabled={rideUpdating}
+                  className="min-h-[42px] rounded-btn bg-accent px-4 text-xs font-bold text-accent-contrast transition hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {rideUpdating ? 'Completing...' : 'Complete Ride'}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Main 2-Column Room Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Route, Map & Co-Riders */}
@@ -484,6 +631,11 @@ export default function PoolWaitingRoomPage() {
                   destinations={[pool.destination]}
                   selectedHub={pool.hub}
                   selectedDest={pool.destination}
+                  isLive={pool.status === 'ACTIVE'}
+                  liveCoords={displayedLiveCoords}
+                  isSimulating={simulatingLive}
+                  onLiveCoordsChange={sendLiveCoords}
+                  onSimulationComplete={finishSimulation}
                 />
               </div>
             </div>

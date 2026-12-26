@@ -211,6 +211,7 @@
 }
 
 .leaflet-marker-icon.autosync-live-auto-marker {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -220,6 +221,15 @@
   box-shadow: 0 3px 12px rgb(15 23 42 / 35%);
   font-size: 22px;
   transition: transform 0.8s linear;
+}
+
+.leaflet-marker-icon.autosync-live-auto-marker::after {
+  position: absolute;
+  inset: -5px;
+  border: 2px solid rgb(37 99 235 / 65%);
+  border-radius: 50%;
+  content: "";
+  animation: autosync-pickup-pulse 1.8s ease-out infinite;
 }
 
 @keyframes autosync-pickup-pulse {

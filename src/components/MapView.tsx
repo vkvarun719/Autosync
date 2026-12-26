@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import type { Hub, Destination, Pool } from '@/types'
+import { haversineDistance } from '@/lib/haversine'
 
 const createCustomIcon = (symbol: string, isHub: boolean = true) => {
   return L.divIcon({
@@ -113,13 +114,22 @@ function MapBoundsController({
   return null
 }
 
+function MapSizeInvalidator() {
+  const map = useMap()
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => map.invalidateSize())
+    return () => window.cancelAnimationFrame(frame)
+  }, [map])
+  return null
+}
+
 function LiveAutoMarker({
   liveCoords,
 }: {
-  liveCoords: [number, number]
+  liveCoords: { lat: number; lng: number }
 }) {
   const map = useMap()
-  const [lat, lng] = liveCoords
+  const { lat, lng } = liveCoords
 
   useEffect(() => {
     map.panInside([lat, lng], {
@@ -132,6 +142,61 @@ function LiveAutoMarker({
   return <Marker position={[lat, lng]} icon={liveAutoIcon} zIndexOffset={1000} />
 }
 
+function RouteMovementSimulator({
+  route,
+  onLiveCoordsChange,
+  onSimulationComplete,
+}: {
+  route: [number, number][]
+  onLiveCoordsChange: (coords: { lat: number; lng: number }) => void
+  onSimulationComplete?: () => void
+}) {
+  const segments = useMemo(
+    () => route.slice(1).map((point, index) => ({
+      start: route[index],
+      end: point,
+      distance: haversineDistance(route[index][0], route[index][1], point[0], point[1]),
+    })),
+    [route]
+  )
+  const totalDistance = segments.reduce((total, segment) => total + segment.distance, 0)
+
+  useEffect(() => {
+    if (route.length < 2 || totalDistance <= 0) return
+
+    const durationSeconds = 60
+    let elapsedSeconds = 0
+    const reportPosition = (fraction: number) => {
+      let distance = fraction * totalDistance
+      for (const segment of segments) {
+        if (distance <= segment.distance || segment === segments[segments.length - 1]) {
+          const ratio = segment.distance === 0 ? 1 : Math.min(1, distance / segment.distance)
+          onLiveCoordsChange({
+            lat: segment.start[0] + (segment.end[0] - segment.start[0]) * ratio,
+            lng: segment.start[1] + (segment.end[1] - segment.start[1]) * ratio,
+          })
+          return
+        }
+        distance -= segment.distance
+      }
+    }
+
+    reportPosition(0)
+    const timer = window.setInterval(() => {
+      elapsedSeconds += 1
+      reportPosition(Math.min(1, elapsedSeconds / durationSeconds))
+      if (elapsedSeconds >= durationSeconds) {
+        window.clearInterval(timer)
+        onSimulationComplete?.()
+      }
+    }, 1000)
+
+    return () => window.clearInterval(timer)
+  }, [onLiveCoordsChange, onSimulationComplete, route, segments, totalDistance])
+
+  return null
+}
+
 interface MapViewProps {
   hubs: Hub[]
   destinations: Destination[]
@@ -140,7 +205,10 @@ interface MapViewProps {
   pools?: Pool[]
   routeCoords?: [number, number][]
   isLive?: boolean
-  liveCoords?: [number, number] | null
+  liveCoords?: { lat: number; lng: number } | null
+  isSimulating?: boolean
+  onLiveCoordsChange?: (coords: { lat: number; lng: number }) => void
+  onSimulationComplete?: () => void
 }
 
 export default function MapView({
@@ -152,6 +220,9 @@ export default function MapView({
   routeCoords,
   isLive = false,
   liveCoords = null,
+  isSimulating = false,
+  onLiveCoordsChange,
+  onSimulationComplete,
 }: MapViewProps) {
   const defaultCenter: [number, number] = [12.8731, 77.5789]
   const [fetchedRouteCoords, setFetchedRouteCoords] = useState<[number, number][]>([])
@@ -220,6 +291,24 @@ export default function MapView({
     : startCoords && endCoords
     ? [startCoords, endCoords]
     : []
+  const simulationRoute = useMemo(
+    () => {
+      if (roadRoute.length >= 2) return roadRoute
+      if (
+        startLat !== null &&
+        startLng !== null &&
+        endLat !== null &&
+        endLng !== null
+      ) {
+        return [[startLat, startLng], [endLat, endLng]] as [number, number][]
+      }
+      return []
+    },
+    [roadRoute, startLat, startLng, endLat, endLng]
+  )
+  const remainingDistance = liveCoords && endCoords
+    ? haversineDistance(liveCoords.lat, liveCoords.lng, endCoords[0], endCoords[1]) / 1000
+    : null
 
   const googleMapsUrl = selectedHub && selectedDest
     ? `https://www.google.com/maps/dir/?api=1&origin=${selectedHub.lat},${selectedHub.lng}&destination=${selectedDest.lat},${selectedDest.lng}&travelmode=driving`
@@ -251,9 +340,13 @@ export default function MapView({
         className="w-full h-full min-h-[220px]"
         zoomControl={false}
       >
+        <MapSizeInvalidator />
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-          url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+          attribution='&copy; <a href="https://openstreetmap.org">OpenStreetMap</a> contributors'
+          subdomains={["a", "b", "c"]}
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          maxZoom={19}
+          detectRetina={false}
         />
 
         {startCoords && endCoords && (
@@ -330,6 +423,13 @@ export default function MapView({
         ))}
 
         {isLive && liveCoords && <LiveAutoMarker liveCoords={liveCoords} />}
+        {isSimulating && onLiveCoordsChange && (
+          <RouteMovementSimulator
+            route={simulationRoute}
+            onLiveCoordsChange={onLiveCoordsChange}
+            onSimulationComplete={onSimulationComplete}
+          />
+        )}
 
         {polylineCoords.length >= 2 && (
           <>
@@ -352,13 +452,19 @@ export default function MapView({
         )}
       </MapContainer>
 
+      {isLive && remainingDistance !== null && (
+        <div className="absolute top-3 left-3 z-[1000] rounded-full border border-emerald-200 bg-surface/95 px-3 py-2 text-xs font-extrabold text-emerald-700 shadow-card backdrop-blur-sm">
+          🟢 LIVE TRACKING • {remainingDistance.toFixed(1)} km remaining
+        </div>
+      )}
+
       <div className="absolute bottom-2.5 right-2.5 z-[400] bg-surface/95 backdrop-blur-sm px-3 py-1.5 rounded-card border border-line text-[11px] shadow-card flex items-center gap-3 text-ink">
         <span className="flex items-center gap-1.5 font-medium">
-          <span className="w-2 h-2 rounded-full bg-accent inline-block" />
+          <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: '#10B981' }} />
           <span>Pickup Stop</span>
         </span>
         <span className="flex items-center gap-1.5 font-medium">
-          <span className="w-2 h-2 rounded-full bg-ink inline-block" />
+          <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: '#EF4444' }} />
           <span>Campus Gate</span>
         </span>
         {pools.length > 0 && (

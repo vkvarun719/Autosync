@@ -54,6 +54,8 @@ export interface Pool {
   totalFare?: number | null
   splitType?: string | null // EQUAL, PROPORTIONAL
   vehicleNumber?: string | null
+  liveLat?: number | null
+  liveLng?: number | null
   sosTriggered: boolean
   createdAt: string
   updatedAt: string

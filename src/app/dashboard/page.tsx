@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
@@ -30,6 +30,7 @@ import ShareTripButton from '@/components/ShareTripButton'
 import ProfilePanel from './ProfilePanel'
 import { PICKUP_LOCATIONS, DESTINATION_RVITM, LocationPoint } from '@/lib/locations'
 import { haversineDistance } from '@/lib/haversine'
+import { predictCommuteMetrics } from '@/lib/commutePredictor'
 import { buildUpiDeepLink } from '@/lib/fareSplitting'
 import { usePoolSync, broadcastPoolChange, syncSessionUser } from '@/lib/usePoolSync'
 import {
@@ -100,6 +101,12 @@ function DashboardContent() {
   const [currentUser, setCurrentUser] = useState<User | null>(null)
   const [selectedLocation, setSelectedLocation] = useState<LocationPoint>(PICKUP_LOCATIONS[0])
   const [hubFilter, setHubFilter] = useState<string>('ALL')
+  const [forecastDate, setForecastDate] = useState<Date>(() => new Date())
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setForecastDate(new Date()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   // Distance API states
   const [distanceLoading, setDistanceLoading] = useState(false)
@@ -381,6 +388,24 @@ function DashboardContent() {
   const splitFor3 = Math.ceil(totalAutoFare / 3)
   const splitFor2 = Math.ceil(totalAutoFare / 2)
   const splitFor4 = Math.ceil(Math.round(totalAutoFare * 1.3) / 4)
+  const activeRoutePoolsCount = activePools.filter((pool) =>
+    pool.hubId === selectedLocation.id &&
+    pool.destinationId === DESTINATION_RVITM.id &&
+    pool.status === 'WAITING' &&
+    pool.seatsAvailable > 0
+  ).length
+  const commuteForecast = useMemo(
+    () => predictCommuteMetrics({
+      pickupLat: selectedLocation.lat,
+      pickupLng: selectedLocation.lng,
+      dropLat: DESTINATION_RVITM.lat,
+      dropLng: DESTINATION_RVITM.lng,
+      vehicleType,
+      activePoolsCount: activeRoutePoolsCount,
+      date: forecastDate,
+    }),
+    [selectedLocation, vehicleType, activeRoutePoolsCount, forecastDate]
+  )
 
   const filteredPools =
     hubFilter === 'ALL'
@@ -1006,6 +1031,44 @@ function DashboardContent() {
                     <span>{alertMsg.text}</span>
                   </div>
                 )}
+
+                <section
+                  aria-label="AI Commute Forecast"
+                  className="rounded-card border border-accent/20 bg-nav-active-bg p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-extrabold text-nav-active-text">AI Commute Forecast</h4>
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        commuteForecast.demandLevel === 'PEAK_RUSH'
+                          ? 'bg-danger-bg text-danger-text'
+                          : commuteForecast.demandLevel === 'MODERATE'
+                          ? 'bg-women-bg text-women-text'
+                          : 'bg-success-bg text-success-text'
+                      }`}
+                    >
+                      {commuteForecast.demandLevel === 'PEAK_RUSH'
+                        ? 'Peak Rush'
+                        : commuteForecast.demandLevel === 'MODERATE'
+                        ? 'Moderate'
+                        : 'Quiet'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="text-[11px] font-medium text-muted">Predicted Match Wait</div>
+                      <div className="mt-0.5 text-sm font-extrabold text-ink">
+                        ~{commuteForecast.expectedWaitMinutes.toFixed(1)} min match
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-muted">Fair Fare Estimate</div>
+                      <div className="mt-0.5 text-sm font-extrabold text-ink">
+                        Est. ₹{commuteForecast.fairFareInr} total (₹{commuteForecast.perStudentShare}/student)
+                      </div>
+                    </div>
+                  </div>
+                </section>
 
                 <button
                   type="button"
